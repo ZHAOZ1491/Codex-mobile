@@ -1,0 +1,17 @@
+.wordmark{font-weight:750;letter-spacing:-.045em;white-space:nowrap}
+.wordmark .wordmark-hyphen{font-weight:400;color:#708c9a;padding:0 .035em}
+.brand .wordmark em,.about .wordmark em{font-style:normal;font-weight:500;color:var(--accent);letter-spacing:-.035em}
+.about .wordmark{display:block;font-size:25px;margin-top:12px}
+.author-signature{display:inline-flex;align-items:center;gap:9px;padding:7px 12px;margin:8px 0;border:1px solid #294639;border-radius:999px;background:#102219}
+.author-signature span{font-size:10px;color:#91aa9c;letter-spacing:.08em}
+.author-signature b{font-size:12px;letter-spacing:.09em;color:var(--accent);font-weight:650}
+label.presentation-option{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:16px;min-height:64px;margin:8px 0 0}
+.presentation-option>span{display:flex;flex-direction:column;gap:5px;min-width:0}
+.presentation-option strong{font-size:13px;font-weight:550;color:var(--text)}
+.presentation-option small{font-size:11px;color:var(--muted);line-height:1.5}
+.presentation-option input[type=checkbox]{appearance:none;-webkit-appearance:none;flex:0 0 40px;width:40px;height:24px;min-width:40px;border-radius:999px;padding:2px;border:1px solid #3a4b5b;background:#23303c;position:relative;transition:background .18s,border-color .18s;cursor:pointer}
+.presentation-option input[type=checkbox]::before{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#9aabba;transition:transform .18s,background .18s}
+.presentation-option input[type=checkbox]:checked{background:#204e3b;border-color:#4f9e79}
+.presentation-option input[type=checkbox]:checked::before{transform:translateX(16px);background:var(--accent)}
+.presentation-option input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.presentation-option input:disabled{opacity:.4;cursor:default}

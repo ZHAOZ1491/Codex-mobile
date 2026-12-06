@@ -1,0 +1,30 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'app.codex.termux'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'app.codex.termux'
+        minSdk 26
+        // Legacy target permits user-installed scripting/native extensions.
+        targetSdk 28
+        versionCode 9
+        versionName '2.4.1'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    sourceSets { main { jniLibs.srcDirs = ['../build/embedded/lib']; assets.srcDirs += ['../build/gradle-runtime-assets'] } }
+    packaging { jniLibs { useLegacyPackaging = true } }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+tasks.register('prepareEmbeddedRuntime', Exec) {
+    workingDir rootProject.projectDir
+    commandLine 'node', 'tools/runtime/prepare.cjs'
+    doLast {
+        copy { from rootProject.file('build/embedded'); include 'runtime-data.zip', 'runtime-manifest.json'; into rootProject.file('build/gradle-runtime-assets') }
+    }
+}
+tasks.named('preBuild').configure { dependsOn 'prepareEmbeddedRuntime' }

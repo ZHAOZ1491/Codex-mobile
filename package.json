@@ -1,0 +1,24 @@
+{
+  "name": "codex-mobile",
+  "version": "2.4.1",
+  "private": true,
+  "description": "Standalone Android Codex workspace with an embedded runtime",
+  "scripts": {
+    "test": "node --test tests/*.test.cjs",
+    "check": "node --check app/src/main/assets/app.js && node --check app/src/main/assets/bridge.cjs && node --check app/src/main/assets/package-runtime.cjs && node --check app/src/main/assets/repository.cjs && node --check app/src/main/assets/task-progress.cjs",
+    "check:screen": "node tools/runtime/check-screen.cjs",
+    "check:notifications": "node tools/runtime/check-notifications.cjs",
+    "build": "bash build.sh",
+    "runtime:prepare": "node tools/runtime/prepare.cjs",
+    "runtime:check": "node tools/runtime/check.cjs",
+    "runtime:packages": "node tools/runtime/check.cjs --packages"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@xterm/headless": "^5.5.0",
+    "jsdom": "^26.1.0"
+  }
+}

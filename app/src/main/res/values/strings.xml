@@ -1,0 +1,4 @@
+<resources>
+    <string name="lock_admin_label">Codex-mobile 任务后锁屏</string>
+    <string name="lock_admin_description">仅在您开启相关功能后，于任务完成、失败或中断且没有其他任务运行时锁屏。不会设置密码、清除数据或阻止手动锁屏；系统锁屏后可能需要 PIN、图案或密码解锁。可在应用设置中关闭并撤销权限。</string>
+</resources>
