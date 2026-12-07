@@ -57,7 +57,7 @@ test('file editor round-trips Unicode, preserves permissions and rejects stale c
 test('native activity polling works without a WebView and requires the local token',async t=>{
  const{bridge,call}=await fixture(t);bridge.emit({method:'turn/started',params:{threadId:'background',turn:{id:'turn'}}});
  bridge.emit({method:'item/started',params:{threadId:'background',turnId:'turn',item:{type:'commandExecution',command:'private command'}}});
- const current=await call('/activity');assert.equal(current.body.active,1);assert.equal(current.body.current.label,'执行命令');assert.ok(!JSON.stringify(current.body).includes('private command'));
+  const current=await call('/activity');assert.equal(current.body.active,1);assert.equal(current.body.current.label,'执行命令中');assert.equal(current.body.current.stage,'executing');assert.ok(!JSON.stringify(current.body).includes('private command'));
  const denied=await fetch('http://127.0.0.1:'+bridge.port+'/activity');assert.equal(denied.status,401);
  bridge.emit({method:'turn/completed',params:{threadId:'background',turn:{id:'turn',status:'completed'}}});
  const done=await call('/activity');assert.equal(done.body.active,0);assert.equal(done.body.completions.length,1);assert.equal((await call('/activity')).body.sequence,done.body.sequence);

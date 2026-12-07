@@ -8,6 +8,8 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
@@ -22,6 +24,8 @@ final class TaskScreenController {
     private final KeyguardManager keyguard;
     private final PowerManager.WakeLock cpu;
     private final TaskPowerPolicy policy=new TaskPowerPolicy(SystemClock.elapsedRealtime());
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private final Runnable pendingAutoLock=()->checkPendingAutoLock();
     private WeakReference<MainActivity> activity=new WeakReference<>(null);
     private String label="正在执行任务";
     private long renewedAt;
@@ -42,7 +46,7 @@ final class TaskScreenController {
     void attach(MainActivity value){if(!closed){activity=new WeakReference<>(value);render();}}
     void detach(MainActivity value){if(activity.get()==value){value.applyTaskScreen(false,false,label);activity.clear();}}
     boolean running(){return policy.running();}
-    void userInteraction(long when){if(!closed)policy.userInteraction(when);}
+    void userInteraction(long when){if(!closed){policy.userInteraction(when);scheduleAutoLock();}}
     private long screenTimeout(){
         try{return Settings.System.getLong(context.getContentResolver(),Settings.System.SCREEN_OFF_TIMEOUT);}
         catch(Settings.SettingNotFoundException|SecurityException unavailable){return -1;}
@@ -54,7 +58,7 @@ final class TaskScreenController {
         boolean lock=policy.update(snapshot.optInt("active"),newCompletion,manualStop,preferences.getBoolean("autoLock",false),preferences.getBoolean("darkStandby",false),SystemClock.elapsedRealtime(),screenTimeout());
         render();if(lock)lockNow();
     }
-    void dismissDark(){policy.dismissDark();render();}
+    void dismissDark(){policy.dismissDark();if(!preferences.getBoolean("autoLock",false))policy.cancelPendingLock();render();}
     void finishStoppedTasks(boolean manualStop){
         boolean lock=policy.update(0,policy.running(),manualStop,preferences.getBoolean("autoLock",false),preferences.getBoolean("darkStandby",false),SystemClock.elapsedRealtime(),screenTimeout());
         render();if(lock)lockNow();
@@ -69,7 +73,22 @@ final class TaskScreenController {
             else if(cpu.isHeld())cpu.release();
         }catch(RuntimeException ignored){/* Screen flags and locking can still work without a CPU lock. */}
         MainActivity visible=activity.get();
-        if(visible!=null){boolean interactive=power.isInteractive()&&!keyguard.isKeyguardLocked();visible.applyTaskScreen(interactive&&policy.keepScreenOn(keep,dark),interactive&&policy.darken(dark),label);}
+        if(visible!=null){boolean interactive=power.isInteractive()&&!keyguard.isKeyguardLocked();visible.applyTaskScreen(interactive&&policy.keepScreenOn(keep,preferences.getBoolean("autoLock",false),dark),interactive&&policy.darken(dark),label);}
+        scheduleAutoLock();
+    }
+    private void scheduleAutoLock(){
+        if(closed)return;
+        main.removeCallbacks(pendingAutoLock);
+        boolean auto=preferences.getBoolean("autoLock",false),dark=preferences.getBoolean("darkStandby",false);
+        if(!auto&&!dark){policy.cancelPendingLock();return;}
+        long delay=policy.remainingLockDelay(auto,dark,SystemClock.elapsedRealtime(),screenTimeout());
+        if(delay>=0)main.postDelayed(pendingAutoLock,delay);
+    }
+    private void checkPendingAutoLock(){
+        if(closed)return;
+        boolean lock=policy.update(policy.activeCount(),false,false,preferences.getBoolean("autoLock",false),preferences.getBoolean("darkStandby",false),SystemClock.elapsedRealtime(),screenTimeout());
+        render();
+        if(lock)lockNow();
     }
     private void lockNow(){
         // A manually locked/off screen stays untouched; no wake-up flags are used anywhere.
@@ -81,6 +100,7 @@ final class TaskScreenController {
     }
     void close(){
         if(closed)return;
+        main.removeCallbacks(pendingAutoLock);
         MainActivity visible=activity.get();if(visible!=null)visible.applyTaskScreen(false,false,label);activity.clear();
         if(cpu.isHeld())cpu.release();if(registered)context.unregisterReceiver(screenOff);registered=false;closed=true;
     }

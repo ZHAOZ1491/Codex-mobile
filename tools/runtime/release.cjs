@@ -20,6 +20,7 @@ async function main(){
   const embedded=JSON.parse(execFileSync('unzip',['-p',apk,'assets/runtime-manifest.json'],{encoding:'utf8'}));
   const expected=JSON.parse(await fsp.readFile(path.join(BUILD,'embedded/runtime-manifest.json'),'utf8'));
   assert.deepEqual(embedded,expected,'APK manifest is stale');
+  assert.deepEqual(JSON.parse(await fsp.readFile(path.join(ROOT,'runtime-manifest.json'),'utf8')),expected,'Source runtime manifest is stale');
   assert.equal(embedded.version,VERSION,'Runtime version is stale');
   for(const file of new Set([...Object.values(embedded.executables),...Object.values(embedded.libraries),'libcodex_compat.so','libproot_loader.so']))assert.ok(entries.includes('lib/arm64-v8a/'+file),'Missing APK native entry '+file);
   for(const name of ['app.js','bridge.cjs','package-runtime.cjs','repository.cjs','task-progress.cjs','index.html','chat.css','presentation.css']){
@@ -34,7 +35,7 @@ async function main(){
   const signer=execFileSync('apksigner',['verify','--verbose','--print-certs',apk],{encoding:'utf8',timeout:120000});
   assert.ok(signer.includes('9a88e343b1d9da935f05ac8dc54317609eeced5de7307086048aa4e6ef9fd2ff'),'Upgrade certificate changed');
   const badging=execFileSync('aapt2',['dump','badging',apk],{encoding:'utf8'});
-  assert.ok(badging.includes("versionCode='9' versionName='"+VERSION+"'"));
+  assert.ok(badging.includes("versionCode='10' versionName='"+VERSION+"'"));
   assert.ok(badging.includes("application-label:'Codex-mobile'"),'App label is stale');
   assert.ok(!badging.includes('com.termux.permission.RUN_COMMAND'));
   for(const permission of ['android.permission.WAKE_LOCK','android.permission.POST_PROMOTED_NOTIFICATIONS'])assert.ok(badging.includes(permission),'Missing screen/progress permission '+permission);
@@ -63,9 +64,11 @@ async function main(){
     if(fs.existsSync(download)){target=path.join(download,path.basename(filename));await fsp.copyFile(filename,target+'.partial');await fsp.rename(target+'.partial',target);assert.equal(await hash(target),sha256);}
     artifacts.push({path:target,bytes:size,sha256});
   }
-  const report={name:'Codex-mobile',author:'ZHAOZ1491',version:VERSION,package:'app.codex.termux',abi:'arm64-v8a',commandEntries:Object.keys(embedded.executables).length,sharedLibraries:Object.keys(embedded.libraries).length,packageManager:'Termux pkg / APT / dpkg via app-owned PRoot environment',bootstrap:embedded.bootstrap,executionSteps:'adjacent thoughts merged in actual order for streaming and history',capsuleInteraction:'animated single-tap expansion/current stage, double-tap return, fixed or draggable',screenControl:{keepScreenOn:'opt-in, foreground tasks only',autoLock:'opt-in, force-lock only; fresh non-manual ending and app/overlay inactivity at least system SCREEN_OFF_TIMEOUT',darkStandby:'low-brightness foreground view; same timeout and manual-stop exclusion',manualStopsExcluded:true,systemTimeoutChanged:false,observesOtherAppsInput:false,manualWakeup:false,installedAppTested:false},nativeLiveUpdates:'requested on supported systems; display controlled by Android',appOwnUidInstallationTested:false,artifacts};
+  const report={name:'Codex-mobile',author:'ZHAOZ1491',version:VERSION,package:'app.codex.termux',abi:'arm64-v8a',commandEntries:Object.keys(embedded.executables).length,sharedLibraries:Object.keys(embedded.libraries).length,packageManager:'Termux pkg / APT / dpkg via app-owned PRoot environment',bootstrap:embedded.bootstrap,executionSteps:'Todo-grouped chronological process with separate Markdown final reply',capsuleInteraction:'animated single-tap expansion/current stage, double-tap return, fixed or draggable',screenControl:{keepScreenOn:'opt-in; auto-lock and dark standby also hold the foreground screen during active work',autoLock:'opt-in; waits until all tasks end and app/overlay inactivity reaches system SCREEN_OFF_TIMEOUT, then force-locks; new interaction resets the delay',darkStandby:'low-brightness foreground view; same timeout and manual-stop exclusion',manualStopsExcluded:true,systemTimeoutChanged:false,observesOtherAppsInput:false,manualWakeup:false,installedAppTested:false},nativeLiveUpdates:'requested on supported systems; display controlled by Android',appOwnUidInstallationTested:false,artifacts};
   await fsp.writeFile(path.join(BUILD,'release-report.json'),JSON.stringify(report,null,2)+'\n');
-  if(fs.existsSync(download))await fsp.writeFile(path.join(download,'Codex-mobile-'+VERSION+'-SHA256.txt'),artifacts.map(a=>a.sha256+'  '+path.basename(a.path)).join('\n')+'\n');
+  const checksums=artifacts.map(a=>a.sha256+'  '+path.basename(a.path)).join('\n')+'\n';
+  await fsp.writeFile(path.join(BUILD,'Codex-mobile-'+VERSION+'-SHA256.txt'),checksums);
+  if(fs.existsSync(download))await fsp.writeFile(path.join(download,'Codex-mobile-'+VERSION+'-SHA256.txt'),checksums);
   console.log(JSON.stringify(report,null,2));
 }
 main().catch(error=>{console.error(error.stack);process.exitCode=1;});

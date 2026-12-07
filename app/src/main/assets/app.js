@@ -190,86 +190,203 @@ function turnView(id = null) {
   if (!turn) {
     const element = document.createElement('section'); element.className = 'conversation-turn'; element.dataset.turnId = id;
     const user = document.createElement('div'); user.className = 'turn-user';
-    const process = document.createElement('details'); process.className = 'execution-group'; process.hidden = true;
-    const summary = document.createElement('summary');
-    const icon = document.createElement('span'); icon.className = 'execution-icon'; icon.textContent = '›'; icon.setAttribute('aria-hidden', 'true');
+    const process = document.createElement('details'); process.className = 'execution-group'; process.hidden = true; process.open = true;
+    const heading = document.createElement('summary'); heading.setAttribute('aria-label', '执行过程，点击收起');
+    const arrow = document.createElement('span'); arrow.className = 'execution-chevron'; arrow.textContent = '›'; arrow.setAttribute('aria-hidden', 'true');
     const title = document.createElement('span'); title.className = 'execution-title'; title.textContent = '执行过程';
+    const count = document.createElement('span'); count.className = 'execution-count';
     const status = document.createElement('span'); status.className = 'execution-state';
-    const hint = document.createElement('span'); hint.className = 'execution-toggle'; hint.textContent = '展开';
-    summary.append(icon, title, status, hint);
-    const items = document.createElement('div'); items.className = 'execution-items'; items.tabIndex = 0; items.setAttribute('aria-label', '执行记录，可滚动查看');
-    process.append(summary, items);
+    const hint = document.createElement('span'); hint.className = 'execution-toggle'; hint.textContent = '点击收起';
+    heading.append(arrow, title, count, status, hint);
+    const items = document.createElement('div'); items.className = 'execution-items'; items.setAttribute('aria-label', '执行过程原始输出');
+    process.append(heading, items);
+    process.addEventListener('toggle', () => syncProcessToggle(turn));
+    const todoPanel = document.createElement('section'); todoPanel.className = 'todo-panel'; todoPanel.hidden = true;
+    const todoHeading = document.createElement('div'); todoHeading.className = 'todo-panel-heading';
+    const todoTitle = document.createElement('strong'); todoTitle.textContent = 'Todo';
+    const todoCount = document.createElement('span'); todoCount.className = 'todo-panel-count';
+    const todoCurrent = document.createElement('span'); todoCurrent.className = 'todo-panel-current';
+    todoHeading.append(todoTitle, todoCount, todoCurrent);
+    const todoList = document.createElement('div'); todoList.className = 'todo-list';
+    todoPanel.append(todoHeading, todoList);
     const answer = document.createElement('div'); answer.className = 'turn-answer';
-    element.append(user, process, answer); $('messages').append(element);
-    turn = { id, element, user, process, items, answer, title, status, hint, entries: [], failed: new Set(), phase: state.sending ? 'inProgress' : 'completed' };
-    process.addEventListener('toggle', () => { hint.textContent = process.open ? '收起' : '展开'; });
+    element.append(user, todoPanel, process, answer); $('messages').append(element);
+    turn = { id, element, user, todoPanel, todoList, todoCount, todoCurrent, process, items, answer, count, status, hint,
+      entries: [], plan: [], todoMode: false, todoSteps: [], phase: 'inProgress', finished: false, processComplete: false };
     turnViews.set(id, turn);
   }
   return turn;
 }
+function syncProcessToggle(turn) {
+  turn.hint.textContent = turn.process.open ? '点击收起' : '点击展开';
+  turn.process.firstElementChild.setAttribute('aria-label', '执行过程，' + turn.hint.textContent);
+}
 function registerEntry(turn, node) {
   if (!turn.entries.includes(node)) turn.entries.push(node);
   node._turn = turn;
+  if (turn.todoMode && !node._todoStep && !node._afterTodo && node._item?.type !== 'plan') {
+    const current = turn.todoSteps.find(step => step.status === 'inProgress') || turn.todoSteps.find(step => step.status === 'pending');
+    if (current) node._todoStep = current;
+    else node._afterTodo = true;
+  }
 }
 function arrangeEntries(parent, nodes) {
   nodes.forEach((node, index) => { if (parent.children[index] !== node) parent.insertBefore(node, parent.children[index] || null); });
-  for (const node of [...parent.children]) if (!nodes.includes(node)) node.remove();
+  const keep = new Set(nodes);
+  for (const node of [...parent.children]) if (!keep.has(node)) node.remove();
 }
-function groupThoughts(turn) {
-  const rows = [], used = new Set();
-  let run = [];
-  const flush = () => {
-    if (!run.length) return;
-    let group = run.map(node => node._thoughtGroup).find(value => value && !used.has(value));
-    if (!group) {
-      group = document.createElement('details'); group.className = 'tool-message thought-step';
-      const summary = document.createElement('summary'); summary.textContent = '◇ 思考';
-      const content = document.createElement('div'); content.className = 'thought-content';
-      group.append(summary, content);
-    }
-    used.add(group);
-    for (const node of run) node._thoughtGroup = group;
-    arrangeEntries(group.lastElementChild, run);
-    rows.push(group); run = [];
-  };
-  for (const node of turn.entries) {
-    if (!node._inProcess) { flush(); continue; }
-    if (node._thought) run.push(node);
-    else { flush(); rows.push(node); }
+function planSteps(plan) {
+  if (!Array.isArray(plan)) return [];
+  const occurrences = new Map();
+  return plan.map((entry, index) => {
+    const text = typeof entry === 'string' ? entry : entry?.step || entry?.title || entry?.text || '';
+    const status = typeof entry === 'object' && entry?.status || 'pending';
+    const title = String(text).replace(/^\s*(?:[-*]|\d+[.)])\s*/, '').replace(/^\[[ xX>~]?\]\s*/, '').trim();
+    const occurrence = occurrences.get(title) || 0; occurrences.set(title, occurrence + 1);
+    return { index, key: String(typeof entry === 'object' && entry?.id != null ? entry.id : title + '\u0000' + occurrence), title, status };
+  }).filter(entry => entry.title);
+}
+function parsedPlanText(text) {
+  const lines = String(text || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  return lines.map((line, index) => {
+    const match = line.match(/^(?:(?:[-*]|\d+[.)])\s*)?(?:\[([ xX>~]?)\]\s*)?(.+)$/);
+    if (!match) return null;
+    const mark = (match[1] || '').toLowerCase();
+    return { index, title: match[2].trim(), status: mark === 'x' ? 'completed' : mark === '>' || mark === '~' ? 'inProgress' : 'pending' };
+  }).filter(Boolean);
+}
+function updateTextPlan(turn, itemId, text, append = false, completed = false) {
+  const plans = turn.planItems || (turn.planItems = new Map()), id = itemId || 'default';
+  let item = plans.get(id);
+  if (!item) { item = { text: '', completed: false }; plans.set(id, item); turn.planItemId = id; }
+  if (append && item.completed) return;
+  item.text = append ? item.text + (text || '') : text || '';
+  item.completed = item.completed || completed;
+  if (turn.planItemId === id) updatePlan(turn, parsedPlanText(item.text));
+}
+function todoStatusIcon(status) { return status === 'completed' ? '✓' : status === 'inProgress' ? '●' : '○'; }
+function todoStatusText(status) { return status === 'completed' ? '已完成' : status === 'inProgress' ? '进行中' : '待处理'; }
+function setTodoOpen(step, open) {
+  step.element.open = open;
+}
+function createTodoStep(turn, data) {
+  const element = document.createElement('details'); element.className = 'todo-item';
+  const summary = document.createElement('summary'); summary.className = 'todo-summary';
+  const icon = document.createElement('span'); icon.className = 'todo-icon';
+  const title = document.createElement('span'); title.className = 'todo-title';
+  const state = document.createElement('span'); state.className = 'todo-state';
+  const chevron = document.createElement('span'); chevron.className = 'todo-chevron'; chevron.textContent = '›';
+  summary.append(icon, title, state, chevron);
+  const content = document.createElement('div'); content.className = 'todo-content';
+  element.append(summary, content); turn.todoList.append(element);
+  const step = { ...data, element, content, icon, titleNode: title, stateNode: state, userToggled: false, items: [] };
+  summary.addEventListener('click', () => { step.userToggled = true; });
+  content.addEventListener('dblclick', event => {
+    if (!element.open) return;
+    event.preventDefault();
+    step.userToggled = true;
+    setTodoOpen(step, false);
+  });
+  element.addEventListener('toggle', () => {
+    element.classList.toggle('expanded', element.open);
+  });
+  return step;
+}
+function updateTodoStep(step, data, turn) {
+  const previous = step.status;
+  Object.assign(step, data); step.archived = false;
+  step.icon.textContent = todoStatusIcon(step.status);
+  step.titleNode.textContent = step.title;
+  step.stateNode.textContent = todoStatusText(step.status);
+  step.element.classList.toggle('completed', step.status === 'completed');
+  step.element.classList.toggle('current', step.status === 'inProgress');
+  if (!step.userToggled && previous !== step.status) setTodoOpen(step, step.status === 'inProgress' && !turn.finished);
+}
+function updatePlan(turn, plan) {
+  const steps = planSteps(plan);
+  if (!steps.length) return;
+  const previousSteps = turn.todoSteps, available = new Map(), used = new Set();
+  for (const step of previousSteps) {
+    const bucket = available.get(step.key) || [];
+    bucket.push(step); available.set(step.key, bucket);
   }
-  flush(); arrangeEntries(turn.items, rows);
-}
-function updateProcess(turn) {
-  groupThoughts(turn);
-  const count = turn.items.children.length;
-  turn.process.hidden = count === 0;
-  turn.title.textContent = '执行过程 · ' + count + ' 项';
-  turn.process.classList.toggle('running', turn.phase === 'inProgress');
-  turn.process.classList.toggle('has-errors', turn.failed.size > 0 || turn.phase === 'failed');
-  turn.status.textContent = turn.phase === 'inProgress' ? '进行中' : turn.phase === 'interrupted' ? '已停止' :
-    turn.phase === 'failed' ? '未完成' : turn.failed.size ? '有失败记录' : '已完成';
-}
-function routeAgent(node, turn, phase) {
-  if (phase) node._phase = phase;
-  const process = node._phase === 'commentary';
-  node.classList.toggle('execution-note', process);
-  registerEntry(turn, node);
-  node._inProcess = process; node._thought = process;
-  if (!process && node.parentNode !== turn.answer) turn.answer.append(node);
+  const active = steps.findIndex(step => step.status === 'inProgress');
+  const pending = steps.findIndex(step => step.status === 'pending');
+  const current = active >= 0 ? active : pending;
+  turn.todoMode = true; turn.plan = steps;
+  const nextSteps = steps.map(data => {
+    const step = available.get(data.key)?.shift() || createTodoStep(turn, data);
+    used.add(step); updateTodoStep(step, data, turn);
+    if (data.index === current && !turn.finished && !step.userToggled) setTodoOpen(step, true);
+    return step;
+  });
+  for (const step of previousSteps) {
+    if (used.has(step)) continue;
+    if (step.items.length) {
+      step.archived = true; step.status = 'completed'; step.title = '之前的任务 · ' + step.title;
+      updateTodoStep(step, step, turn); step.archived = true; nextSteps.push(step);
+    } else step.element.remove();
+  }
+  turn.todoSteps = nextSteps;
+  for (const node of turn.entries) {
+    if (node._item?.type === 'plan' || node._todoStep || node._afterTodo) continue;
+    node._todoStep = turn.todoSteps[current >= 0 ? current : 0];
+  }
+  turn.todoList.replaceChildren(...turn.todoSteps.map(step => step.element));
+  const completed = steps.filter(step => step.status === 'completed').length;
+  turn.todoCount.textContent = completed + '/' + steps.length + ' 已完成';
+  turn.todoCurrent.textContent = current >= 0 ? '当前：' + steps[current].title : '';
   updateProcess(turn);
 }
-function foldInterimMessages(turn, keep = null) {
-  for (const node of [...turn.answer.children]) {
-    if (node.classList.contains('assistant') && !node._phase && node !== keep) routeAgent(node, turn, 'commentary');
+function syncTodoSteps(turn, process) {
+  if (!turn.todoMode) return;
+  for (const step of turn.todoSteps) step.items = [];
+  for (const node of process) {
+    if (!node._todoStep && !node._afterTodo) {
+      node._todoStep = turn.todoSteps.find(step => step.status === 'inProgress') || turn.todoSteps.find(step => step.status === 'pending') || turn.todoSteps[0];
+    }
+    if (node._todoStep && turn.todoSteps.includes(node._todoStep)) node._todoStep.items.push(node);
   }
+  for (const step of turn.todoSteps) arrangeEntries(step.content, step.items);
+}
+function updateProcess(turn) {
+  const explicitFinal = turn.entries.some(node => node._phase === 'final_answer');
+  const last = turn.finished && turn.phase === 'completed' && !explicitFinal ? turn.entries.filter(node => !node.classList.contains('error')).slice(-1)[0] : null;
+  const legacyFinal = last?.classList.contains('assistant') && !last._phase ? last : null;
+  const process = [], answers = [];
+  for (const node of turn.entries) {
+    const assistant = node.classList.contains('assistant');
+    const afterTodo = turn.todoMode && node._afterTodo;
+    const interim = assistant && !afterTodo && node._phase !== 'final_answer' && node !== legacyFinal;
+    if (assistant) node.hidden = !interim && !node._text.trim();
+    node.classList.toggle('execution-note', interim);
+    if (assistant && (node._renderedText !== node._text || node._renderedInterim !== interim)) {
+      const content = node.querySelector('.message-content');
+      if (interim) content.textContent = node._text;
+      else content.innerHTML = markdown(node._text);
+      node._renderedText = node._text; node._renderedInterim = interim;
+    }
+    (afterTodo ? answers : node._item || interim || node._processError ? process : answers).push(node);
+  }
+  if (turn.todoMode) syncTodoSteps(turn, process);
+  arrangeEntries(turn.items, turn.todoMode ? [] : process); arrangeEntries(turn.answer, answers);
+  turn.todoPanel.hidden = !turn.todoMode;
+  turn.process.hidden = turn.todoMode || process.length === 0;
+  turn.count.textContent = process.length + ' 条';
+  const failed = process.some(node => node.classList.contains('failed'));
+  const hasAnswer = answers.some(node => node.classList.contains('assistant') && node._text.trim());
+  if (turn.finished && !turn.processComplete) {
+    turn.processComplete = true; turn.process.open = false; syncProcessToggle(turn);
+  }
+  turn.process.classList.toggle('running', !turn.finished);
+  turn.process.classList.toggle('has-errors', failed || turn.phase === 'failed');
+  turn.status.textContent = turn.phase === 'failed' ? '未完成' : turn.phase === 'interrupted' ? '已停止' :
+    failed ? '有失败记录' : turn.finished ? '已完成' : '进行中';
 }
 function finishTurn(id, phase = 'completed') {
   const turn = turnViews.get(id || renderTurnId || state.turnId || 'unassigned');
   if (!turn) return;
-  const answers = [...turn.answer.children].filter(node => node.classList.contains('assistant'));
-  const last = answers.filter(node => !node._phase || node._phase === 'final_answer').at(-1);
-  foldInterimMessages(turn, last);
-  turn.phase = phase; updateProcess(turn);
+  turn.phase = phase; turn.finished = true; updateProcess(turn);
 }
 function addMessage(role, text = '', id = 'local-' + Date.now() + '-' + Math.random(), options = {}) {
   hideWelcome();
@@ -290,47 +407,63 @@ function addMessage(role, text = '', id = 'local-' + Date.now() + '-' + Math.ran
   node._text = text;
   const content = node.querySelector('.message-content');
   if (role === 'user' || role === 'error') content.textContent = text;
-  else content.innerHTML = markdown(text);
-  if (role === 'assistant') routeAgent(node, node._turn || turnView(options.turnId), options.phase);
+  if (role === 'error') node._processError = options.process === true;
+  if (role === 'assistant' && options.phase) node._phase = options.phase;
+  if (role !== 'user') {
+    const turn = node._turn || turnView(options.turnId);
+    registerEntry(turn, node); updateProcess(turn);
+  }
   return node;
 }
-function toolItem(item, turnId = null) {
+function toolItem(item, turnId = null, completed = null) {
   hideWelcome();
   let node = document.getElementById('message-' + item.id);
   const turn = node?._turn || turnView(turnId);
-  foldInterimMessages(turn);
-  if (!node) { node = document.createElement('details'); node.className = 'tool-message'; node.id = 'message-' + item.id; node.append(document.createElement('summary'), document.createElement('pre')); }
-  registerEntry(turn, node); node._inProcess = true;
+  if (!node) {
+    node = document.createElement('article'); node.className = 'tool-message'; node.id = 'message-' + item.id;
+    const heading = document.createElement('div'); heading.className = 'tool-summary';
+    const content = document.createElement('pre'); content.className = 'tool-content';
+    node.append(heading, content);
+  }
+  registerEntry(turn, node);
   item = { ...node._item, ...item };
-  node._thought = item.type === 'reasoning';
-  node.classList.toggle('tool-message', !node._thought); node.classList.toggle('reasoning-part', node._thought);
-  if (node._thought) node.open = true;
-  const summary = node.querySelector('summary'), pre = node.querySelector('pre');
-  const status = item.status === 'completed' ? '✓ ' : item.status === 'failed' || item.exitCode > 0 ? '✕ ' : '› ';
+  if (completed !== null) node._completed = completed;
+  const summary = node.querySelector('.tool-summary'), content = node.querySelector('.tool-content');
+  const failed = item.status === 'failed' || item.exitCode > 0;
+  const status = failed ? '✕ ' : item.status === 'completed' || node._completed ? '✓ ' : '› ';
   if (item.type === 'commandExecution') {
     summary.textContent = status + (item.command || '执行命令');
-    pre.textContent = item.aggregatedOutput || item._output || '等待命令输出…';
+    const output = item.aggregatedOutput || '', streamed = item._output || '';
+    content.textContent = (streamed.length > output.length ? streamed : output) || '等待命令输出…';
   } else if (item.type === 'fileChange') {
     summary.textContent = status + '文件变更 · ' + (item.changes || []).length + ' 个文件';
-    pre.textContent = (item.changes || []).map(c => c.path + '\n' + (c.diff || '')).join('\n\n') || JSON.stringify(item, null, 2);
+    content.textContent = (item.changes || []).map(c => c.path + '\n' + (c.diff || '')).join('\n\n') || JSON.stringify(item, null, 2);
   } else if (item.type === 'reasoning') {
-    summary.textContent = '◇ 思考过程';
-    pre.textContent = [...(Array.isArray(item.summary) ? item.summary : [item.summary || '']), ...(item.content || [])].map(s => typeof s === 'string' ? s : s.text || '').filter(Boolean).join('\n') || '正在思考…';
+    summary.textContent = '思考';
+    const text = [...(Array.isArray(item.summary) ? item.summary : [item.summary || '']), ...(item.content || [])].map(s => typeof s === 'string' ? s : s.text || '').filter(Boolean).join('\n\n');
+    content.textContent = text || '正在思考…';
+  } else if (item.type === 'webSearch') {
+    const action = item.action || {};
+    summary.textContent = status + ({ openPage: '打开网页', findInPage: '页内查找' }[action.type] || '搜索关键词');
+    const queries = [...new Set([...(Array.isArray(action.queries) ? action.queries : []), action.query, item.query].filter(value => typeof value === 'string' && value.trim()))];
+    content.textContent = [action.url, action.pattern ? '查找：' + action.pattern : '', ...queries].filter(Boolean).join('\n') || '等待搜索信息…';
   } else {
-    const label = { mcpToolCall: 'MCP 工具', dynamicToolCall: '扩展工具', webSearch: '网页搜索', imageView: '查看图片', imageGeneration: '生成图片',
+    const label = { mcpToolCall: 'MCP 工具', dynamicToolCall: '扩展工具', imageView: '查看图片', imageGeneration: '生成图片',
       collabAgentToolCall: '协作任务', plan: '执行计划', contextCompaction: '整理上下文' }[item.type] || '工具操作';
     summary.textContent = status + label;
-    pre.textContent = JSON.stringify(item, null, 2);
+    content.textContent = JSON.stringify(item, null, 2);
   }
   summary.title = summary.textContent;
-  const failed = item.status === 'failed' || item.exitCode > 0;
-  if (failed) turn.failed.add(item.id); else turn.failed.delete(item.id);
   node.classList.toggle('failed', failed);
   node._item = item;
   updateProcess(turn);
   return node;
 }
-function renderItem(item, turnId = null) {
+function renderItem(item, turnId = null, completed = null) {
+  if (item.type === 'plan') {
+    updateTextPlan(turnView(turnId), item.id, item.text, false, completed === true);
+    return null;
+  }
   if (item.type === 'userMessage') {
     const text = (item.content || []).map(c => {
       if (c.type === 'text') {
@@ -342,8 +475,12 @@ function renderItem(item, turnId = null) {
     if (state.pendingUser) { const pending = state.pendingUser; pending.id = 'message-' + item.id; turnView(turnId).user.append(pending); state.pendingUser = null; return pending; }
     return addMessage('user', text, item.id, { turnId: turnView(turnId).id });
   }
-  if (item.type === 'agentMessage') return addMessage('assistant', item.text || '', item.id, { turnId, phase: item.phase });
-  return toolItem(item, turnId);
+  if (item.type === 'agentMessage') {
+    const node = document.getElementById('message-' + item.id);
+    const text = item.text == null || completed === false && !item.text ? node?._text || '' : item.text;
+    return addMessage('assistant', text, item.id, { turnId, phase: item.phase });
+  }
+  return toolItem(item, turnId, completed);
 }
 function busy(active, id = null) {
   state.turnId = active ? id || state.turnId : null;
@@ -417,9 +554,13 @@ async function openThread(id) {
   }
   for (const turn of thread.turns || []) {
     renderTurnId = turn.id;
-    for (const item of turn.items || []) renderItem(item, turn.id);
+    const view = turnView(turn.id); view.phase = turn.status || 'completed';
+    view.finished = view.phase !== 'inProgress'; view.processComplete = view.finished;
+    view.process.open = !view.finished; syncProcessToggle(view);
+    const items = turn.items || [];
+    for (const [index, item] of items.entries()) renderItem(item, turn.id, item.status === 'inProgress' ? false : turn.status !== 'inProgress' || index < items.length - 1);
     if (turn.status !== 'inProgress') finishTurn(turn.id, turn.status || 'completed');
-    else { const view = turnViews.get(turn.id); if (view) { view.phase = 'inProgress'; updateProcess(view); } }
+    else updateProcess(view);
   }
   const running = (thread.turns || []).find(t => t.status === 'inProgress');
   busy(Boolean(running), running?.id);
@@ -491,7 +632,13 @@ function handleEvent(event) {
       busy(false);
       if (p.turn?.error) addMessage('error', p.turn.error.message || JSON.stringify(p.turn.error));
       break;
-    case 'item/started': case 'item/completed': if (p.item) renderItem(p.item, p.turnId); break;
+    case 'turn/plan/updated': {
+      const turn = turnView(p.turnId); updatePlan(turn, p.plan); break;
+    }
+    case 'item/plan/delta': {
+      updateTextPlan(turnView(p.turnId), p.itemId, p.delta, true); break;
+    }
+    case 'item/started': case 'item/completed': if (p.item) renderItem(p.item, p.turnId, event.method === 'item/completed'); break;
     case 'item/agentMessage/delta': {
       const node = document.getElementById('message-' + p.itemId);
       addMessage('assistant', (node?._text || '') + (p.delta || ''), p.itemId, { turnId: p.turnId }); break;
@@ -500,7 +647,7 @@ function handleEvent(event) {
       const node = document.getElementById('message-' + p.itemId);
       const item = node?._item || { id: p.itemId, type: 'commandExecution' };
       item._output = (item._output || item.aggregatedOutput || '') + (p.delta || '');
-      item.aggregatedOutput = item._output.slice(-100000); toolItem(item, p.turnId); break;
+      item.aggregatedOutput = item._output; toolItem(item, p.turnId); break;
     }
     case 'item/reasoning/summaryTextDelta': case 'item/reasoning/textDelta': {
       const node = document.getElementById('message-' + p.itemId);
@@ -512,7 +659,7 @@ function handleEvent(event) {
       toolItem(item, p.turnId); $('turn-status-text').textContent = 'Codex 正在思考…'; break;
     }
     case 'error':
-      addMessage('error', p.error?.message || p.message || JSON.stringify(p));
+      addMessage('error', p.error?.message || p.message || JSON.stringify(p), undefined, { turnId: p.turnId, process: Boolean(p.willRetry) });
       if (!p.willRetry) { finishTurn(p.turnId, 'failed'); busy(false); } break;
     case 'bridge/coreExited': state.thread = null; finishTurn(state.turnId, 'interrupted'); busy(false); toast(p.message); break;
     case 'bridge/providerChanged':
@@ -904,7 +1051,7 @@ function syncPresentation(value){
    else if(settings.nativeCapsuleChannelEnabled===false)nativeHint='「任务实时进度」通知渠道已关闭或最小化，请在系统通知设置中调整后再使用原生胶囊。';
    $('native-capsule-hint').textContent=nativeHint;
    $('native-capsule-settings').disabled=!window.Native?.nativeNotificationSettings&&!window.Native?.notificationSettings;
-   $('lock-permission-status').textContent=!screenAvailable?'请安装新版 Codex-mobile 以使用屏幕控制。':settings.lockPermission?'锁屏权限已授权；全部任务结束且距 App 内最近操作超过系统熄屏时长才锁屏，手动停止除外。系统锁屏后可能需要 PIN、图案或密码解锁。':'自动锁屏与暗屏挂机需要系统锁屏权限；未授权时相关开关保持关闭。锁屏后可能需要 PIN、图案或密码解锁。';
+    $('lock-permission-status').textContent=!screenAvailable?'请安装新版 Codex-mobile 以使用屏幕控制。':settings.lockPermission?'锁屏权限已授权；开启后任务运行期间保持前台屏幕点亮，结束后等待系统熄屏时间再锁屏。电源键可随时手动锁屏。系统锁屏后可能需要 PIN、图案或密码解锁。':'自动锁屏与暗屏挂机需要系统锁屏权限；未授权时相关开关保持关闭。锁屏后可能需要 PIN、图案或密码解锁。';
    $('lock-permission-button').classList.toggle('hidden',Boolean(settings.lockPermission));$('lock-permission-button').disabled=!screenAvailable;
    $('lock-permission-revoke').classList.toggle('hidden',!settings.lockPermission);
    $('screen-message').textContent=settings.screenMessage||'';$('screen-message').classList.toggle('hidden',!settings.screenMessage);

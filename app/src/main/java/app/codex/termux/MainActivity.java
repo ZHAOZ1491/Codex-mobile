@@ -43,7 +43,7 @@ import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
-    private static final int BRIDGE_REVISION = 9;
+    private static final int BRIDGE_REVISION = 10;
     private static final int REQUEST_STORAGE = 41;
     private static final int REQUEST_LOCK = 42;
     private static WeakReference<MainActivity> foreground=new WeakReference<>(null);
@@ -214,7 +214,7 @@ public class MainActivity extends Activity {
             darkStatus=new TextView(this);darkStatus.setTextSize(13);darkStatus.setTextColor(0xff444b48);darkStatus.setGravity(Gravity.CENTER);darkStatus.setPadding(0,28,0,28);panel.addView(darkStatus);
             TextView exit=new TextView(this);exit.setText("长按此处退出本轮暗屏");exit.setTextSize(14);exit.setTextColor(0xff737c77);exit.setGravity(Gravity.CENTER);exit.setPadding(32,36,32,36);exit.setContentDescription("长按退出本轮暗屏挂机，任务继续运行");
             exit.setOnLongClickListener(view->{RuntimeService.dismissDarkStandby();hideDarkStandby();Toast.makeText(this,"本轮已退出暗屏挂机，任务继续执行",Toast.LENGTH_SHORT).show();return true;});panel.addView(exit);
-            TextView hint=new TextView(this);hint.setText("屏幕保持低亮 · 结束时超过系统熄屏时长才锁屏\n手动停止不锁屏 · 电源键可随时锁屏");hint.setTextSize(12);hint.setTextColor(0xff3e4541);hint.setGravity(Gravity.CENTER);panel.addView(hint);
+            TextView hint=new TextView(this);hint.setText("屏幕保持低亮 · 任务结束后等到系统熄屏时间再锁\n手动停止不锁屏 · 电源键可随时锁屏");hint.setTextSize(12);hint.setTextColor(0xff3e4541);hint.setGravity(Gravity.CENTER);panel.addView(hint);
             darkView.addView(panel,new FrameLayout.LayoutParams(-1,-2,Gravity.CENTER));root.addView(darkView,new FrameLayout.LayoutParams(-1,-1));darkView.requestFocus();
             ((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(web.getWindowToken(),0);
             WindowManager.LayoutParams attributes=getWindow().getAttributes();attributes.screenBrightness=0.01f;getWindow().setAttributes(attributes);getWindow().setStatusBarColor(Color.BLACK);getWindow().setNavigationBarColor(Color.BLACK);
@@ -250,7 +250,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void notificationSettings(){runOnUiThread(()->{try{startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()));}catch(Exception e){error("无法打开系统通知设置");}});}
         @JavascriptInterface public void nativeNotificationSettings(){runOnUiThread(()->{try{NativeTaskNotification.openSettings(MainActivity.this);}catch(RuntimeException unavailable){error("无法打开系统通知设置");}});}
         @JavascriptInterface public String deviceInfo() {
-            try { return new JSONObject().put("standalone", true).put("version", "2.4.1").put("android", Build.VERSION.RELEASE)
+            try { return new JSONObject().put("standalone", true).put("version", "2.4.2").put("android", Build.VERSION.RELEASE)
                 .put("status", getSharedPreferences("runtime", MODE_PRIVATE).getString("status", "等待启动"))
                 .put("storage", Build.VERSION.SDK_INT >= 30 ? android.os.Environment.isExternalStorageManager() : checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED).toString(); }
             catch (Exception e) { return "{}"; }

@@ -83,8 +83,8 @@
       </div>
       <div class="card"><h3>执行与屏幕</h3><p>以下开关默认关闭，可分别选择。电源键可随时手动锁屏。</p>
         <label class="presentation-option"><span><strong>执行期间保持常亮</strong><small>本 App 在前台执行任务时有效</small></span><input id="keep-screen-on" type="checkbox" role="switch" aria-label="执行期间保持常亮"></label>
-        <label class="presentation-option"><span><strong>完成或中断后锁屏</strong><small>全部任务结束且超过系统熄屏时长才锁屏；手动停止不锁屏</small></span><input id="auto-lock" type="checkbox" role="switch" aria-label="完成或中断后锁屏"></label>
-        <label class="presentation-option"><span><strong>暗屏挂机</strong><small>执行时低亮黑屏；结束时超过系统熄屏时长才锁屏，手动停止除外</small></span><input id="dark-standby" type="checkbox" role="switch" aria-label="暗屏挂机"></label>
+        <label class="presentation-option"><span><strong>完成或中断后锁屏</strong><small>任务进行时保持前台屏幕点亮；结束后等到系统熄屏时间再锁，手动停止不锁屏</small></span><input id="auto-lock" type="checkbox" role="switch" aria-label="完成或中断后锁屏"></label>
+        <label class="presentation-option"><span><strong>暗屏挂机</strong><small>执行时低亮黑屏；任务结束后等到系统熄屏时间再锁，手动停止除外</small></span><input id="dark-standby" type="checkbox" role="switch" aria-label="暗屏挂机"></label>
         <p class="fine-print">暗屏期间屏幕仍点亮，可长按提示退出本轮挂机。手动锁屏后不会自动亮屏或拦截；后台任务仍受系统省电限制。</p>
         <p id="lock-permission-status" class="fine-print">自动锁屏与暗屏挂机需要系统锁屏权限；锁屏后可能需要 PIN、图案或密码解锁。</p>
         <div class="button-row"><button id="lock-permission-button" class="text-button">授予任务后锁屏权限 ↗</button><button id="lock-permission-revoke" class="text-button hidden">关闭功能并撤销锁屏权限</button></div>

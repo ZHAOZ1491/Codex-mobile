@@ -59,7 +59,7 @@ final class ProgressCapsule {
             if(capsule!=null&&fixed!=requestedFixed)hide();
             fixed=requestedFixed;this.stage=stage;
             if(capsule==null)create();
-            label.setText(expanded?"Codex-mobile":"Codex-mobile · "+stage);
+            label.setText(expanded?"Codex-mobile":stage);
             long seconds=Math.max(0,(System.currentTimeMillis()-startedAt)/1000);
             elapsed.setText(seconds>=3600?String.format(java.util.Locale.ROOT,"%d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60):String.format(java.util.Locale.ROOT,"%d:%02d",seconds/60,seconds%60));
             GradientDrawable light=new GradientDrawable();light.setShape(GradientDrawable.OVAL);light.setColor(running?0xff5ce3b3:0xff94aeff);dot.setBackground(light);
@@ -117,7 +117,7 @@ final class ProgressCapsule {
     private void setExpanded(boolean value){
         if(capsule==null)return;
         if(motion!=null){ValueAnimator previous=motion;motion=null;previous.cancel();}
-        expanded=value;label.setText(value?"Codex-mobile":"Codex-mobile · "+stage);details.setVisibility(View.VISIBLE);
+        expanded=value;label.setText(value?"Codex-mobile":stage);details.setVisibility(View.VISIBLE);
         final int fromWidth=layout.width,fromHeight=layout.height,toWidth=width(value),toHeight=height(value);
         ValueAnimator animation=ValueAnimator.ofFloat(0f,1f);motion=animation;
         animation.setDuration(260);animation.setInterpolator(new PathInterpolator(0.2f,0f,0f,1f));

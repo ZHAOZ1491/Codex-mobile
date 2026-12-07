@@ -5,12 +5,56 @@ const event=(method,id='one',extra={})=>({method,params:{threadId:'thread',turnI
 test('progress follows actual stages, approval waiting and completion without exposing task contents',()=>{
  let now=1000;const p=new TaskProgress(()=>now);
  p.receive(event('turn/started'));p.receive(event('item/started','one',{item:{type:'fileChange',changes:[{path:'private-name'}]}}));
- assert.equal(p.snapshot().current.label,'编写文件');assert.equal(p.snapshot().current.startedAt,1000);
+  assert.equal(p.snapshot().current.label,'编写文件中');assert.equal(p.snapshot().current.stage,'writing');assert.equal(p.snapshot().current.startedAt,1000);
  p.receive({...event('item/commandExecution/requestApproval'),id:'approval-a'});
  p.receive({...event('item/permissions/requestApproval'),id:'approval-b'});
  assert.equal(p.snapshot().current.label,'等待你的确认');p.respond('approval-a');assert.equal(p.snapshot().current.waiting,true);p.respond('approval-b');assert.equal(p.snapshot().current.waiting,false);
  now=5000;p.receive(event('turn/completed'));const done=p.snapshot();assert.equal(done.active,0);assert.equal(done.completions[0].finishedAt,5000);assert.equal(done.sequence,1);assert.ok(!JSON.stringify(done).includes('private-name'));
  p.receive(event('turn/completed'));p.receive(event('turn/started'));assert.equal(p.snapshot().sequence,1);assert.equal(p.snapshot().active,0);
+});
+test('structured plans take priority in activity snapshots and update the current Todo label',()=>{
+  const p=new TaskProgress();p.receive(event('turn/started','todo-turn'));
+  p.receive({method:'turn/plan/updated',params:{threadId:'thread',turnId:'todo-turn',plan:[
+    {step:'检查项目结构',status:'completed'},{step:'修改核心逻辑',status:'inProgress'},{step:'运行测试',status:'pending'}
+  ]}});
+  let current=p.snapshot().current;assert.equal(current.label,'Todo 2/3 · 修改核心逻辑');assert.deepEqual(current.todo,{index:1,total:3,title:'修改核心逻辑',status:'inProgress'});
+  p.receive({method:'item/started',params:{threadId:'thread',turnId:'todo-turn',item:{id:'search',type:'webSearch',action:{type:'search'}}}});
+  current=p.snapshot().current;assert.equal(current.label,'Todo 2/3 · 修改核心逻辑');assert.equal(current.stage,'webSearch');
+  p.receive({method:'turn/plan/updated',params:{threadId:'thread',turnId:'todo-turn',plan:[
+    {step:'检查项目结构',status:'completed'},{step:'修改核心逻辑',status:'completed'},{step:'运行测试',status:'inProgress'}
+  ]}});
+  current=p.snapshot().current;assert.equal(current.label,'Todo 3/3 · 运行测试');assert.equal(current.todo.index,2);
+  p.receive({method:'turn/plan/updated',params:{threadId:'thread',turnId:'todo-turn',plan:[
+    {step:'检查项目结构',status:'completed'},{step:'修改核心逻辑',status:'completed'},{step:'运行测试',status:'completed'}
+  ]}});
+  current=p.snapshot().current;assert.equal(current.todo,null);assert.notEqual(current.label,'Todo 3/3 · 运行测试');
+});
+test('without a plan detailed stage labels remain available for the notification capsule',()=>{
+  const p=new TaskProgress();p.receive(event('turn/started','stages'));
+  for(const [type,label] of [['reasoning','思考中'],['webSearch','网络搜索中'],['commandExecution','执行命令中']]){
+    p.receive({method:'item/started',params:{threadId:'thread',turnId:'stages',item:{id:type,type}}});assert.equal(p.snapshot().current.label,label);
+  }
+});
+test('text plan deltas provide the same current Todo label without exposing plan text',()=>{
+  const p=new TaskProgress();p.receive(event('turn/started','text-plan'));
+  p.receive({method:'item/plan/delta',params:{threadId:'thread',turnId:'text-plan',delta:'[x] 检查\n[~] 修复\n'}});
+  assert.equal(p.snapshot().current.label,'Todo 2/2 · 修复');
+  assert.deepEqual(p.snapshot().current.todo,{index:1,total:2,title:'修复',status:'inProgress'});
+  assert.ok(!JSON.stringify(p.snapshot()).includes('[x]'));
+});
+test('text plans use authoritative completed items and keep separate item streams',()=>{
+  const p=new TaskProgress();p.receive(event('turn/started','text-plan-items'));
+  const emit=(method,extra)=>p.receive(event(method,'text-plan-items',extra));
+  emit('item/plan/delta',{itemId:'plan-a',delta:'[~] 临时文本\n'});
+  emit('item/completed',{item:{id:'plan-a',type:'plan',text:'[x] 检查\n'}});
+  assert.equal(p.snapshot().current.todo,null);
+  emit('item/plan/delta',{itemId:'plan-b',delta:'[~] 修复\n'});
+  assert.equal(p.snapshot().current.label,'Todo 1/1 · 修复');
+  emit('item/plan/delta',{itemId:'plan-a',delta:'[~] 延迟输出\n'});
+  emit('item/completed',{item:{id:'plan-a',type:'plan',text:'[x] 检查\n'}});
+  assert.equal(p.snapshot().current.label,'Todo 1/1 · 修复');
+  emit('item/completed',{item:{id:'plan-b',type:'plan',text:'[x] 修复\n'}});
+  assert.equal(p.snapshot().current.todo,null);
 });
 test('progress retains concurrent tasks, separates interruption and failure, and ignores historical completion',()=>{
  const p=new TaskProgress();p.receive(event('turn/completed','historical'));assert.equal(p.snapshot().sequence,0);
