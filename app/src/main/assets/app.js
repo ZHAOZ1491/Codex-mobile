@@ -178,6 +178,17 @@ function markdown(text) {
 }
 function atBottom() { const e = $('messages'); return e.scrollHeight - e.scrollTop - e.clientHeight < 150; }
 function scrollMessages() { $('messages').scrollTop = $('messages').scrollHeight; }
+function syncRange(container, range) {
+  const max = Math.max(0, container.scrollHeight - container.clientHeight);
+  range.value = max ? Math.round(container.scrollTop / max * 1000) : 0;
+}
+function revealChatScrollbar() {
+  const bar = $('chat-scrollbar');
+  bar.classList.add('visible');
+  clearTimeout(revealChatScrollbar.timer);
+  revealChatScrollbar.timer = setTimeout(() => bar.classList.remove('visible'), 1100);
+}
+function scrollEdge(container, edge) { container.scrollTop = edge === 'top' ? 0 : container.scrollHeight; }
 function hideWelcome() { $('welcome')?.classList.add('hidden'); }
 function clearMessages() {
   $('messages').querySelectorAll('.conversation-turn,.message,.tool-message').forEach(e => e.remove());
@@ -212,7 +223,7 @@ function turnView(id = null) {
     const answer = document.createElement('div'); answer.className = 'turn-answer';
     element.append(user, todoPanel, process, answer); $('messages').append(element);
     turn = { id, element, user, todoPanel, todoList, todoCount, todoCurrent, process, items, answer, count, status, hint,
-      entries: [], plan: [], todoMode: false, todoSteps: [], phase: 'inProgress', finished: false, processComplete: false };
+      entries: [], plan: [], todoMode: false, todoSteps: [], phase: 'inProgress', finished: false, processComplete: false, startedAt: state.sending ? Date.now() : null, elapsed: null };
     turnViews.set(id, turn);
   }
   return turn;
@@ -277,9 +288,18 @@ function createTodoStep(turn, data) {
   const state = document.createElement('span'); state.className = 'todo-state';
   const chevron = document.createElement('span'); chevron.className = 'todo-chevron'; chevron.textContent = '›';
   summary.append(icon, title, state, chevron);
-  const content = document.createElement('div'); content.className = 'todo-content';
-  element.append(summary, content); turn.todoList.append(element);
-  const step = { ...data, element, content, icon, titleNode: title, stateNode: state, userToggled: false, items: [] };
+  const body = document.createElement('div'); body.className = 'todo-body';
+  const content = document.createElement('div'); content.className = 'todo-content'; content.tabIndex = 0;
+  const rail = document.createElement('div'); rail.className = 'todo-scrollbar';
+  const top = document.createElement('button'); top.textContent = '⌃'; top.setAttribute('aria-label', '跳到此待办过程顶部');
+  const range = document.createElement('input'); range.type = 'range'; range.min = '0'; range.max = '1000'; range.value = '1000'; range.setAttribute('aria-label', '拖动浏览此待办过程');
+  const bottom = document.createElement('button'); bottom.textContent = '⌄'; bottom.setAttribute('aria-label', '跳到此待办过程底部');
+  rail.append(top, range, bottom); body.append(content, rail);
+  top.onclick = () => scrollEdge(content, 'top'); bottom.onclick = () => scrollEdge(content, 'bottom');
+  range.oninput = () => { content.scrollTop = (content.scrollHeight - content.clientHeight) * Number(range.value) / 1000; };
+  content.addEventListener('scroll', () => syncRange(content, range), { passive: true });
+  element.append(summary, body); turn.todoList.append(element);
+  const step = { ...data, element, content, rail, range, icon, titleNode: title, stateNode: state, userToggled: false, items: [] };
   summary.addEventListener('click', () => { step.userToggled = true; });
   content.addEventListener('dblclick', event => {
     if (!element.open) return;
@@ -382,6 +402,12 @@ function updateProcess(turn) {
   turn.process.classList.toggle('has-errors', failed || turn.phase === 'failed');
   turn.status.textContent = turn.phase === 'failed' ? '未完成' : turn.phase === 'interrupted' ? '已停止' :
     failed ? '有失败记录' : turn.finished ? '已完成' : '进行中';
+  if (turn.startedAt !== null) {
+    if (turn.finished && turn.elapsed === null) turn.elapsed = Date.now() - turn.startedAt;
+    const elapsed = turn.finished ? turn.elapsed : Date.now() - turn.startedAt;
+    const seconds = Math.max(0, Math.floor((elapsed || 0) / 1000));
+    turn.status.textContent += ' · 耗时 ' + (seconds < 60 ? seconds + '秒' : Math.floor(seconds / 60) + '分' + seconds % 60 + '秒');
+  }
 }
 function finishTurn(id, phase = 'completed') {
   const turn = turnViews.get(id || renderTurnId || state.turnId || 'unassigned');
@@ -555,6 +581,7 @@ async function openThread(id) {
   for (const turn of thread.turns || []) {
     renderTurnId = turn.id;
     const view = turnView(turn.id); view.phase = turn.status || 'completed';
+    view.startedAt = view.phase === 'inProgress' ? Date.now() : null;
     view.finished = view.phase !== 'inProgress'; view.processComplete = view.finished;
     view.process.open = !view.finished; syncProcessToggle(view);
     const items = turn.items || [];
@@ -588,6 +615,23 @@ async function loadHistory(more = false) {
   state.historyCursor = result.nextCursor;
   $('history-more').classList.toggle('hidden', !result.nextCursor);
   if (!$('history-list').children.length) $('history-list').innerHTML = '<div class="empty-list">这里还没有会话。<br>创建一个任务开始吧。</div>';
+}
+async function exportThread() {
+  if (!state.threadId) { toast('当前没有可导出的会话记录'); return; }
+  state.thread = (await rpc('thread/resume', { threadId: state.threadId })).thread;
+  const lines = ['# ' + (state.thread.name || state.threadId), '', '会话 ID：' + state.threadId, '项目：' + (state.thread.cwd || ''), ''];
+  for (const turn of state.thread.turns || []) {
+    lines.push('## 任务 ' + (turn.id || ''), '');
+    for (const item of turn.items || []) {
+      if (item.type === 'userMessage') lines.push('### 用户', '', (item.content || []).map(part => part.text || (part.type === 'image' || part.type === 'localImage' ? '[图片]' : '')).filter(Boolean).join('\n'), '');
+      else if (item.type === 'agentMessage') lines.push('### Codex', '', item.text || '', '');
+      else if (item.type === 'commandExecution') lines.push('### 执行：' + (item.command || ''), '', '```text', item.aggregatedOutput || '', '```', '');
+      else lines.push('### ' + (item.type || '记录'), '', JSON.stringify(item, null, 2), '');
+    }
+  }
+  const filename = 'codex-session-' + String(state.threadId).replace(/[^a-zA-Z0-9_-]/g, '_') + '.md';
+  if (!Native.exportText) throw new Error('当前 App 版本不支持会话导出，请更新后重试');
+  Native.exportText(filename, lines.join('\n'));
 }
 function threadMenu(thread) {
   modal('会话操作', '<p>' + esc(thread.name || thread.preview || thread.id) + '</p>', [
@@ -1283,6 +1327,14 @@ $('messages').addEventListener('click', event => {
   const link = event.target.closest('[data-file-path]');
   if (link) api('/file/info?path=' + encodeURIComponent(link.dataset.filePath)).then(fileDetails).catch(report);
 });
+$('messages').addEventListener('scroll', () => { syncRange($('messages'), $('messages-progress')); revealChatScrollbar(); }, { passive: true });
+$('messages-progress').addEventListener('input', () => {
+  revealChatScrollbar();
+  const box = $('messages');
+  box.scrollTop = Math.max(0, box.scrollHeight - box.clientHeight) * Number($('messages-progress').value) / 1000;
+});
+on('messages-top', () => scrollEdge($('messages'), 'top')); on('messages-bottom', () => scrollEdge($('messages'), 'bottom'));
+on('export-thread-button', exportThread);
 $('prompt').addEventListener('input', () => { $('prompt').style.height = 'auto'; $('prompt').style.height = Math.min($('prompt').scrollHeight, 150) + 'px'; });
 $('prompt').addEventListener('keydown', event => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sendPrompt().catch(report); } });
 on('send-button', sendPrompt);

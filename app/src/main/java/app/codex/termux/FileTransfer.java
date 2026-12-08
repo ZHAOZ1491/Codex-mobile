@@ -12,6 +12,7 @@ import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import java.io.ByteArrayOutputStream;
+import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -151,6 +152,23 @@ public final class FileTransfer {
             } catch (Exception error) { host.error("准备下载失败：" + error.getMessage()); }
         });
     }
+    public void exportText(String filename, String content) {
+        transfers.execute(() -> {
+            try {
+                String safeName = filename == null ? "codex-session.md" : filename.replace('/', '_').replace('\\', '_').replaceAll("\\p{Cntrl}", "_");
+                JSONObject file = new JSONObject().put("name", safeName).put("mime", "text/markdown").put("content", content == null ? "" : content);
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentValues values = new ContentValues(); values.put(MediaStore.MediaColumns.DISPLAY_NAME, safeName);
+                    values.put(MediaStore.MediaColumns.MIME_TYPE, "text/markdown");
+                    values.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CodexTermux");
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                    Uri target = activity.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                    if (target == null) throw new Exception("无法创建下载文件");
+                    saveToUri(file, target, true);
+                } else chooseDestination(file);
+            } catch (Exception error) { host.error("导出会话失败：" + error.getMessage()); }
+        });
+    }
     private void chooseDestination(JSONObject file) {
         activity.runOnUiThread(() -> {
             if (pendingSave != null) { host.error("请先完成上一个另存为操作"); return; }
@@ -164,12 +182,17 @@ public final class FileTransfer {
         boolean success = false; HttpURLConnection connection = null;
         String name = file.optString("name", "file");
         try {
-            connection = host.connection(new Uri.Builder().path("/download").appendQueryParameter("path", file.getString("path")).build().toString());
-            connection.setReadTimeout(60000);
-            if (connection.getResponseCode() >= 400) { responseJson(connection); throw new Exception("文件不可下载"); }
-            long expected = connection.getContentLengthLong(), count = 0, last = 0;
+            long expected, count = 0, last = 0;
+            byte[] textContent = file.has("content") ? file.getString("content").getBytes(StandardCharsets.UTF_8) : null;
+            if (textContent != null) expected = textContent.length;
+            else {
+                connection = host.connection(new Uri.Builder().path("/download").appendQueryParameter("path", file.getString("path")).build().toString());
+                connection.setReadTimeout(60000);
+                if (connection.getResponseCode() >= 400) { responseJson(connection); throw new Exception("文件不可下载"); }
+                expected = connection.getContentLengthLong();
+            }
             progress(name, 1, 1, 0, expected, "download");
-            try (InputStream input = connection.getInputStream(); OutputStream output = activity.getContentResolver().openOutputStream(target, "wt")) {
+            try (InputStream input = textContent == null ? connection.getInputStream() : new ByteArrayInputStream(textContent); OutputStream output = activity.getContentResolver().openOutputStream(target, "wt")) {
                 if (output == null) throw new Exception("无法写入目标位置");
                 byte[] buffer = new byte[65536]; int read;
                 while ((read = input.read(buffer)) != -1) {

@@ -1,4 +1,15 @@
-# Codex-mobile 2.4.2
+# Codex-mobile 2.4.4
+
+## 2.4.4 源码更新
+
+- 在聊天与长 Todo 执行记录中加入右侧纵向滚动定位，内容滚动和定位条双向实时同步，移动方向一致；定位条平时隐藏，滚动期间半透明显示，停止后自动淡出。
+- 增加当前会话完整记录导出至 Android 下载目录，并显示执行过程耗时。
+- 保持 Android versionName 2.4.4、versionCode 12，签名沿用原升级证书。
+- 回归检查：`npm run check` 通过；`npm test` 为 101 项通过、0 失败、7 项跳过；APK v2/v3 签名验证通过。
+
+---
+
+## 2.4.2
 
 面向 Android ARM64 的中文 Codex 编程工作台，最低支持 Android 8.0。内置 Codex CLI 0.144.4 中文构建及 Node.js、Python、Git 和 Termux 软件包基础环境，安装后可直接使用。
 

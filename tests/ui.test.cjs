@@ -11,7 +11,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function app(t, handler = () => undefined) {
   const dom = new JSDOM(html, { url: 'https://app.codex.local/index.html', runScripts: 'outside-only', pretendToBeVisual: true });
-  const w = dom.window, requests = [];
+  const w = dom.window, requests = [], exports = [];
   const providers = { revision: 0, activeId: null, providers: [] };
   w.confirm = () => true;
   w.Terminal = class {
@@ -62,10 +62,10 @@ async function app(t, handler = () => undefined) {
       }
       queueMicrotask(() => w.nativeResponse(id, response?.error ? 409 : 200, JSON.stringify(response)));
     },
-    startCore() {}, copy() {}, openUrl() {}, pickImage() {}, pickFiles() {}, pickDirectory() {}, downloadFile() {}, storagePermissions() {}
+    startCore() {}, copy() {}, openUrl() {}, pickImage() {}, pickFiles() {}, pickDirectory() {}, downloadFile() {}, exportText(name, content) { exports.push({ name, content }); }, storagePermissions() {}
   };
   t.after(() => w.close()); w.eval(script + '\nwindow.__testHandleEvent = handleEvent;'); await wait(15);
-  return { w, requests, click: async id => { w.document.getElementById(id).click(); await wait(15); } };
+  return { w, requests, exports, click: async id => { w.document.getElementById(id).click(); await wait(15); } };
 }
 
 test('mobile navigation, connection status and feature entry points are wired', async t => {
@@ -192,6 +192,30 @@ test('history resumes persisted content and model selection updates preferences'
   const model = [...w.document.querySelectorAll('.modal-option')].find(e => e.textContent.includes('测试模型'));
   model.click(); assert.equal(w.document.getElementById('model-label').textContent, 'test-model');
   assert.ok(requests.some(r => r.body.method === 'thread/resume'));
+});
+
+test('chat navigation uses a vertical conversation scrubber and exports the selected full history', async t => {
+  const { w, exports, click } = await app(t);
+  assert.ok(w.document.querySelector('#chat-scrollbar #messages-progress'));
+  assert.ok(w.document.querySelector('#chat-scrollbar #messages-top'));
+  assert.ok(w.document.querySelector('#chat-scrollbar #messages-bottom'));
+  const css = fs.readFileSync(path.join(assets, 'chat.css'), 'utf8');
+  assert.match(css, /\.chat-scrollbar input\[type=range\][^{]*\{[^}]*writing-mode:vertical-lr/);
+  assert.match(css, /\.chat-scrollbar input\[type=range\][^{]*\{[^}]*direction:ltr/);
+  assert.match(css, /\.chat-scrollbar\{[^}]*opacity:0;[^}]*visibility:hidden/);
+  assert.match(css, /\.chat-scrollbar\.visible\{opacity:\.58;visibility:visible/);
+  assert.match(script, /function revealChatScrollbar\(\)[\s\S]*setTimeout\(\(\) => bar\.classList\.remove\('visible'\), 1100\)/);
+  const messages = w.document.getElementById('messages'), range = w.document.getElementById('messages-progress');
+  Object.defineProperties(messages, { scrollHeight: { configurable: true, value: 1200 }, clientHeight: { configurable: true, value: 200 } });
+  messages.scrollTop = 600; messages.dispatchEvent(new w.Event('scroll'));
+  assert.equal(range.value, '600');
+  range.value = '800'; range.dispatchEvent(new w.Event('input'));
+  assert.equal(messages.scrollTop, 800);
+  await click('history-button'); w.document.querySelector('.history-item>button').click(); await wait(15);
+  await click('export-thread-button');
+  assert.equal(exports.length, 1);
+  assert.equal(exports[0].name, 'codex-session-thread-1.md');
+  assert.match(exports[0].content, /历史内容/);
 });
 
 test('permission approvals return permission profiles instead of command decisions', async t => {
@@ -583,7 +607,8 @@ test('running history restores an open process while interrupted history remains
   await click('history-button'); w.document.querySelector('.history-item>button').click(); await wait(15);
   const groups = [...w.document.querySelectorAll('.execution-group')]; assert.equal(groups.length, 2);
   assert.deepEqual(groups.map(group => group.open), [false, true]);
-  assert.deepEqual(groups.map(group => group.querySelector('.execution-state').textContent), ['已停止', '进行中']);
+  assert.equal(groups[0].querySelector('.execution-state').textContent, '已停止');
+  assert.ok(groups[1].querySelector('.execution-state').textContent.startsWith('进行中 · 耗时 '));
   for (const node of w.document.querySelectorAll('.message.assistant')) assert.ok(node.closest('details'));
   w.__testHandleEvent({ method: 'item/commandExecution/outputDelta', params: { turnId: 'restored-1', itemId: 'restored-pending-1', delta: 'still running' } });
   assert.equal(w.document.querySelectorAll('.execution-group').length, 2);
@@ -676,9 +701,9 @@ for (const type of ['reasoning', 'webSearch']) test('resuming active ' + type + 
   } : undefined);
   await click('history-button'); w.document.querySelector('.history-item>button').click(); await wait(15);
   const group = w.document.querySelector('.execution-group'); assert.equal(group.open, true);
-  assert.equal(group.querySelector('.execution-state').textContent, '进行中');
+  assert.match(group.querySelector('.execution-state').textContent, /^进行中 · 耗时 \d+(?:秒|分\d+秒)$/);
   w.__testHandleEvent({ method: 'item/completed', params: { turnId: 'active-stage', item } });
-  assert.equal(group.querySelector('.execution-state').textContent, '进行中'); assert.equal(group.open, true);
+  assert.match(group.querySelector('.execution-state').textContent, /^进行中 · 耗时 \d+(?:秒|分\d+秒)$/); assert.equal(group.open, true);
   w.__testHandleEvent({ method: 'turn/completed', params: { turn: { id: 'active-stage', status: 'completed' } } });
   assert.equal(w.document.querySelector('.execution-group'), group); assert.equal(group.open, false);
 });
@@ -730,7 +755,7 @@ test('a note followed by a tool is not mistaken for a final answer on an interru
   }
   w.__testHandleEvent({ method: 'turn/completed', params: { turn: { id: 'interrupted-log', status: 'interrupted' } } });
   const group = w.document.querySelector('.execution-group'); assert.equal(group.open, false);
-  assert.equal(group.querySelector('.execution-state').textContent, '已停止');
+  assert.match(group.querySelector('.execution-state').textContent, /^已停止 · 耗时 \d+(?:秒|分\d+秒)$/);
   assert.ok(group.querySelector('#message-before-stop')); assert.equal(w.document.querySelector('.turn-answer').children.length, 0);
   group.querySelector('summary').click();
   w.__testHandleEvent({ method: 'item/commandExecution/outputDelta', params: { turnId: 'interrupted-log', itemId: 'stopped-tool', delta: 'late shutdown output' } });

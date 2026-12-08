@@ -295,6 +295,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void pickFiles(boolean attach) { runOnUiThread(() -> fileTransfer.pick(false, attach)); }
         @JavascriptInterface public void pickDirectory() { runOnUiThread(() -> fileTransfer.pickDirectory()); }
         @JavascriptInterface public void downloadFile(String path, boolean saveAs) { fileTransfer.export(path, saveAs); }
+        @JavascriptInterface public void exportText(String filename, String content) { fileTransfer.exportText(filename, content); }
         @JavascriptInterface public void storagePermissions() { runOnUiThread(MainActivity.this::storagePermissions); }
         @JavascriptInterface public void stopCore() { runOnUiThread(() -> RuntimeService.stopCoreByUser(MainActivity.this)); }
     }
