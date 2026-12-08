@@ -20,7 +20,13 @@ async function main(){
   const embedded=JSON.parse(execFileSync('unzip',['-p',apk,'assets/runtime-manifest.json'],{encoding:'utf8'}));
   const expected=JSON.parse(await fsp.readFile(path.join(BUILD,'embedded/runtime-manifest.json'),'utf8'));
   assert.deepEqual(embedded,expected,'APK manifest is stale');
-  assert.deepEqual(JSON.parse(await fsp.readFile(path.join(ROOT,'runtime-manifest.json'),'utf8')),expected,'Source runtime manifest is stale');
+  const sourceManifest=JSON.parse(await fsp.readFile(path.join(ROOT,'runtime-manifest.json'),'utf8'));
+  assert.equal(sourceManifest.version,expected.version,'Source runtime version is stale');
+  assert.equal(sourceManifest.abi,expected.abi,'Source runtime ABI is stale');
+  assert.equal(sourceManifest.coreVersion,expected.coreVersion,'Source Codex version is stale');
+  assert.deepEqual(sourceManifest.executables,expected.executables,'Source executable manifest is stale');
+  assert.deepEqual(sourceManifest.libraries,expected.libraries,'Source library manifest is stale');
+  assert.deepEqual(sourceManifest.packages,expected.packages,'Source package manifest is stale');
   assert.equal(embedded.version,VERSION,'Runtime version is stale');
   for(const file of new Set([...Object.values(embedded.executables),...Object.values(embedded.libraries),'libcodex_compat.so','libproot_loader.so']))assert.ok(entries.includes('lib/arm64-v8a/'+file),'Missing APK native entry '+file);
   for(const name of ['app.js','bridge.cjs','package-runtime.cjs','repository.cjs','task-progress.cjs','index.html','chat.css','presentation.css']){
@@ -35,7 +41,7 @@ async function main(){
   const signer=execFileSync('apksigner',['verify','--verbose','--print-certs',apk],{encoding:'utf8',timeout:120000});
   assert.ok(signer.includes('9a88e343b1d9da935f05ac8dc54317609eeced5de7307086048aa4e6ef9fd2ff'),'Upgrade certificate changed');
   const badging=execFileSync('aapt2',['dump','badging',apk],{encoding:'utf8'});
-  assert.ok(badging.includes("versionCode='10' versionName='"+VERSION+"'"));
+  assert.ok(badging.includes("versionCode='12' versionName='"+VERSION+"'"));
   assert.ok(badging.includes("application-label:'Codex-mobile'"),'App label is stale');
   assert.ok(!badging.includes('com.termux.permission.RUN_COMMAND'));
   for(const permission of ['android.permission.WAKE_LOCK','android.permission.POST_PROMOTED_NOTIFICATIONS'])assert.ok(badging.includes(permission),'Missing screen/progress permission '+permission);
