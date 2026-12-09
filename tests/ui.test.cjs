@@ -26,7 +26,7 @@ async function app(t, handler = () => undefined) {
       if (route.startsWith('/events')) return;
       let response = handler(route, body);
       if (response === undefined) {
-        if (route === '/status') response = { app: 'codex-termux-app', version: '2.4.4', providerManagement: true, fileTransfer: true, packages:{manager:'apt',persistent:true,automaticInstall:true},
+        if (route === '/status') response = { app: 'codex-termux-app', version: '2.4.5', providerManagement: true, fileTransfer: true, packages:{manager:'apt',persistent:true,automaticInstall:true},
           providerRevision: providers.revision, activeProvider: providers.providers.find(p => p.id === providers.activeId) || null,
           pid: 42, eventCursor: 0, home: '/home/test', workspace: '/home/test/project', core: { version: '0.144.4' }, arch: 'arm64', gitInstalled: true, approvals: [], terminals: [] };
         else if (route === '/access') response = { roots: [], workspace: '/home/test/project', home: '/home/test', pdfText: false, maxUpload: 536870912 };
@@ -157,6 +157,55 @@ test('chat starts a real protocol turn and renders streaming messages safely', a
   assert.match(w.document.getElementById('message-answer-1').textContent, /<img src=x/);
   w.__testHandleEvent({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } });
   assert.equal(w.document.getElementById('send-button').disabled, false);
+});
+
+test('a running chat can be left running while a new independent conversation starts', async t => {
+  let nextThread = 0;
+  const { w, requests, click } = await app(t, (route, body) => {
+    if (route !== '/rpc') return undefined;
+    if (body.method === 'thread/start') return { thread: { id: 'parallel-thread-' + (++nextThread), turns: [] } };
+    if (body.method === 'turn/start') return { turn: { id: 'parallel-turn-' + nextThread, status: 'inProgress' } };
+    return undefined;
+  });
+  w.document.getElementById('prompt').value = '第一会话任务'; await click('send-button');
+  assert.equal(requests.filter(request => request.body.method === 'turn/start').length, 1);
+  assert.equal(w.document.getElementById('turn-status').classList.contains('hidden'), false);
+  await click('new-thread-button');
+  assert.equal(w.document.getElementById('turn-status').classList.contains('hidden'), true);
+  w.document.getElementById('prompt').value = '第二会话任务'; await click('send-button');
+  const starts = requests.filter(request => request.body.method === 'thread/start');
+  const turns = requests.filter(request => request.body.method === 'turn/start');
+  assert.equal(starts.length, 2);
+  assert.equal(turns.length, 2);
+  assert.notEqual(turns[0].body.params.threadId, turns[1].body.params.threadId);
+  assert.ok(turns.every(request => request.body.params.threadId.startsWith('parallel-thread-')));
+  assert.equal(requests.some(request => request.body.method === 'turn/interrupt'), false);
+});
+
+test('saving an unused provider leaves the active chat and its provider selection intact', async t => {
+  const { w, click, requests } = await app(t, (route, body) => {
+    if (route === '/providers') return { revision: 1, activeId: 'provider-active', providers: [
+      { id: 'provider-active', name: '当前接口', baseUrl: 'https://active.test/v1', model: 'active-model', hasKey: true, models: [] }
+    ] };
+    if (route === '/providers/save') return { revision: 2, activeId: 'provider-active', providers: [
+      { id: 'provider-active', name: '当前接口', baseUrl: 'https://active.test/v1', model: 'active-model', hasKey: true, models: [] },
+      { id: 'provider-new', name: body.name, baseUrl: body.baseUrl, model: body.model, hasKey: true, models: [] }
+    ] };
+    return undefined;
+  });
+  await click('history-button');
+  w.document.querySelector('.history-item>button').click(); await wait(15);
+  const originalId = w.document.querySelector('.conversation-turn')?.dataset.turnId;
+  await click('provider-add');
+  w.document.getElementById('provider-name').value = '稍后用的接口';
+  w.document.getElementById('provider-url').value = 'https://new.test/v1';
+  w.document.getElementById('provider-key').value = 'new-test-key';
+  w.document.getElementById('provider-model').value = 'new-model';
+  w.document.querySelector('#modal-actions button').click(); await wait(25);
+  assert.ok(requests.some(request => request.route === '/providers/save' && request.body.activate === false));
+  assert.equal(w.document.getElementById('provider-current').textContent, '当前：当前接口');
+  assert.equal(w.document.querySelector('.conversation-turn')?.dataset.turnId, originalId);
+  assert.equal(w.document.querySelector('#provider-list .provider-row.selected strong')?.textContent, '当前接口');
 });
 
 test('HyperOS native permission status is shown separately from the self-drawn fallback',async t=>{

@@ -20,7 +20,7 @@ const STANDALONE = process.env.CODEX_MOBILE_STANDALONE === '1';
 const quote = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
 const digest = data => crypto.createHash('sha256').update(data).digest('hex');
 const failure = (message, status = 400) => Object.assign(new Error(message), { status });
-const APP_VERSION = '2.4.4';
+const APP_VERSION = '2.4.5';
 function spawn(command,args,options={}) {
   const target=packageRuntime.invocation(command,args,options);
   const wrapped=target.command!==command;
@@ -743,8 +743,10 @@ async function createBridge(options = {}) {
   };
   const rpc = new CodexRpc(emit, workspace, options.locateCodex || locateCodex, runtime);
   let changingProvider = false;
-  const providerChange = async action => {
-    if (changingProvider || rpc.busy) throw failure('任务正在执行，请先停止任务再修改模型接口。', 409);
+  const providerChange = async (action, options = {}) => {
+    if (changingProvider) throw failure('模型接口正在保存，请稍后重试。', 409);
+    if (options.inactiveSave && options.input?.activate === false && options.input.id !== providers.data.activeId) return action();
+    if (rpc.busy) throw failure('任务正在执行；可以先保存未启用的接口，切换或修改当前接口请等任务完成。', 409);
     changingProvider = true;
     try {
       const result = await action(); rpc.close();
@@ -843,7 +845,7 @@ async function createBridge(options = {}) {
           result = await rpc.request(body.method, params); break;
         }
         case 'GET /providers': result = providers.list(); break;
-        case 'POST /providers/save': result = await providerChange(() => providers.save(body)); break;
+        case 'POST /providers/save': result = await providerChange(() => providers.save(body), { inactiveSave: true, input: body }); break;
         case 'POST /providers/activate': result = await providerChange(() => providers.activate(body)); break;
         case 'POST /providers/delete': result = await providerChange(() => providers.remove(body)); break;
         case 'POST /providers/models': result = await providers.models(body); break;

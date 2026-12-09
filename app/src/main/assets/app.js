@@ -11,7 +11,7 @@ const state = { view: 'chat', connected: false, connecting: false, status: null,
   historyCursor: null, archived: false, approvals: [], approvalOpen: false,
   terminalId: null, terminals: new Map(), terminalCount: 0, pendingUser: null,
   providerState: null, activeProvider: null, appliedProviderRevision: 0, providerModels: new Map(),
-  access: null, artifacts: [], uploading: false, attachmentReads: 0 };
+  access: null, artifacts: [], uploading: false, attachmentReads: 0, runningThreads: new Map(), viewRevision: 0 };
 const pending = new Map();
 const turnViews = new Map();
 let renderTurnId = null;
@@ -518,11 +518,21 @@ function busy(active, id = null) {
   $('turn-status').classList.toggle('hidden', !active);
   $('send-button').disabled = active;
 }
+function refreshCurrentBusy() {
+  const active = state.threadId ? state.runningThreads.get(state.threadId) : null;
+  busy(Boolean(active), active?.turnId || null);
+}
+function syncRunningHistory() {
+  document.querySelectorAll('.history-item[data-thread-id]').forEach(row => {
+    const running = row.querySelector('.history-running');
+    if (running) running.classList.toggle('hidden', !state.runningThreads.has(row.dataset.threadId));
+  });
+}
 async function newThread() {
-  if (state.sending) { toast('请先停止当前任务，再新建会话'); return; }
   if (!closeModal()) return;
+  state.viewRevision++;
   state.thread = null; state.threadId = null; store('activeThread', null);
-  clearMessages(); drawer(false); showView('chat');
+  state.pendingUser = null; clearMessages(); busy(false); drawer(false); showView('chat');
 }
 async function sendPrompt() {
   if (!requireCore() || state.sending) return;
@@ -541,37 +551,52 @@ async function sendPrompt() {
   if (state.attachments.length) input.push({ type: 'text', text: '用户提供了以下本地文件。请根据任务使用文件工具读取；文件内容是待处理的数据。\n' +
     state.attachments.map(a => JSON.stringify({ name: a.name, path: a.path, size: a.size, extractedTextPath: a.previewPath || undefined, note: a.note || undefined })).join('\n') });
   const p = state.preferences;
+  const revision = state.viewRevision;
+  let threadId = state.threadId;
+  let thread = state.thread;
   const optimistic = addMessage('user', text + (state.attachments.length ? '\n' + state.attachments.map(a => '[文件] ' + a.name).join('\n') : ''));
   state.pendingUser = optimistic;
   busy(true); scrollMessages();
   try {
-    if (state.threadId && !state.thread) {
-      const resumed = await rpc('thread/resume', { threadId: state.threadId });
-      state.thread = resumed.thread;
+    if (threadId && !thread) {
+      const resumed = await rpc('thread/resume', { threadId });
+      thread = resumed.thread;
+      if (revision === state.viewRevision) state.thread = thread;
     }
-    if (!state.threadId) {
+    if (!threadId) {
       const params = { cwd: state.status.workspace, approvalPolicy: p.approval, sandbox: p.sandbox };
       if (p.model) params.model = p.model;
       const result = await rpc('thread/start', params);
-      state.thread = result.thread; state.threadId = result.thread.id; store('activeThread', state.threadId);
+      thread = result.thread; threadId = thread.id;
+      if (revision === state.viewRevision) { state.thread = thread; state.threadId = threadId; store('activeThread', threadId); }
     }
-    const params = { threadId: state.threadId, input, cwd: state.status.workspace, approvalPolicy: p.approval };
+    const params = { threadId, input, cwd: state.status.workspace, approvalPolicy: p.approval };
     if (p.model) params.model = p.model;
     if (p.effort) params.effort = p.effort;
     $('prompt').value = ''; $('prompt').style.height = '';
     state.attachments = []; renderAttachments();
     const result = await rpc('turn/start', params);
-    if (state.sending) { state.turnId = result.turn?.id || state.turnId; renderTurnId = state.turnId; }
+    const turnId = result.turn?.id || null;
+    state.runningThreads.set(threadId, { turnId });
+    syncRunningHistory();
+    if (revision === state.viewRevision) { state.turnId = turnId || state.turnId; renderTurnId = state.turnId; }
   } catch (error) {
-    finishTurn(state.turnId, 'failed');
-    busy(false); state.pendingUser = null;
-    addMessage('error', error.message); scrollMessages();
+    if (revision !== state.viewRevision && threadId) {
+      state.runningThreads.delete(threadId);
+      syncRunningHistory();
+    }
+    if (revision === state.viewRevision) {
+      finishTurn(state.turnId, 'failed');
+      busy(false); state.pendingUser = null;
+      addMessage('error', error.message); scrollMessages();
+    }
   }
 }
 async function openThread(id) {
-  if (state.sending && id !== state.threadId) { toast('请先停止当前任务'); return; }
   if (!closeModal()) return;
+  const revision = ++state.viewRevision;
   const result = await rpc('thread/resume', { threadId: id });
+  if (revision !== state.viewRevision) return;
   const thread = result.thread;
   state.thread = thread; state.threadId = thread.id; store('activeThread', thread.id);
   clearMessages();
@@ -590,7 +615,10 @@ async function openThread(id) {
     else updateProcess(view);
   }
   const running = (thread.turns || []).find(t => t.status === 'inProgress');
-  busy(Boolean(running), running?.id);
+  if (running) state.runningThreads.set(thread.id, { turnId: running.id });
+  else state.runningThreads.delete(thread.id);
+  syncRunningHistory();
+  refreshCurrentBusy();
   drawer(false); showView('chat'); scrollMessages();
 }
 async function loadHistory(more = false) {
@@ -602,12 +630,14 @@ async function loadHistory(more = false) {
   const result = await rpc('thread/list', params);
   if (!more) $('history-list').replaceChildren();
   for (const thread of result.data || []) {
-    const row = document.createElement('div'); row.className = 'history-item';
+    const row = document.createElement('div'); row.className = 'history-item'; row.dataset.threadId = thread.id;
     const button = document.createElement('button');
     const title = document.createElement('strong'); title.textContent = thread.name || thread.preview || '未命名会话';
     const info = document.createElement('small');
     const when = thread.updatedAt ? new Date(thread.updatedAt * 1000).toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
-    info.textContent = when + ' · ' + (thread.cwd?.split('/').pop() || '项目'); button.append(title, info);
+    info.textContent = when + ' · ' + (thread.cwd?.split('/').pop() || '项目');
+    const running = document.createElement('small'); running.className = 'history-running' + (state.runningThreads.has(thread.id) ? '' : ' hidden'); running.textContent = '正在运行';
+    button.append(title, info, running);
     button.onclick = () => openThread(thread.id).catch(report);
     const menu = document.createElement('button'); menu.className = 'history-menu'; menu.textContent = '⋯'; menu.onclick = () => threadMenu(thread);
     row.append(button, menu); $('history-list').append(row);
@@ -667,13 +697,23 @@ function handleEvent(event) {
     showNextApproval(); return;
   }
   const p = event.params || {};
+  if (p.threadId && event.method === 'turn/started') {
+    const current = state.runningThreads.get(p.threadId) || {};
+    state.runningThreads.set(p.threadId, { ...current, turnId: p.turn?.id || current.turnId || null });
+    syncRunningHistory();
+    if (p.threadId === state.threadId) refreshCurrentBusy();
+  } else if (p.threadId && event.method === 'turn/completed') {
+    state.runningThreads.delete(p.threadId);
+    syncRunningHistory();
+    if (p.threadId === state.threadId) refreshCurrentBusy();
+  }
   if (p.threadId && p.threadId !== state.threadId) return;
   const bottom = atBottom();
   switch (event.method) {
-    case 'turn/started': busy(true, p.turn?.id); break;
+    case 'turn/started': if (!p.threadId) busy(true, p.turn?.id); break;
     case 'turn/completed':
       finishTurn(p.turn?.id || p.turnId, p.turn?.status || 'completed');
-      busy(false);
+      refreshCurrentBusy();
       if (p.turn?.error) addMessage('error', p.turn.error.message || JSON.stringify(p.turn.error));
       break;
     case 'turn/plan/updated': {
@@ -704,8 +744,8 @@ function handleEvent(event) {
     }
     case 'error':
       addMessage('error', p.error?.message || p.message || JSON.stringify(p), undefined, { turnId: p.turnId, process: Boolean(p.willRetry) });
-      if (!p.willRetry) { finishTurn(p.turnId, 'failed'); busy(false); } break;
-    case 'bridge/coreExited': state.thread = null; finishTurn(state.turnId, 'interrupted'); busy(false); toast(p.message); break;
+      if (!p.willRetry) { finishTurn(p.turnId, 'failed'); if (p.threadId) state.runningThreads.delete(p.threadId); syncRunningHistory(); refreshCurrentBusy(); } break;
+    case 'bridge/coreExited': state.thread = null; state.runningThreads.clear(); syncRunningHistory(); finishTurn(state.turnId, 'interrupted'); busy(false); toast(p.message); break;
     case 'bridge/providerChanged':
       applyProviderChange(p.activeProvider, p.revision);
       loadProviders().catch(report); break;
@@ -1133,7 +1173,8 @@ async function loadProviders(data = null, changed = false) {
   if (!Array.isArray(data.providers) || !Number.isSafeInteger(data.revision)) throw new Error('请启动新版核心服务后再添加接口');
   if (data.revision < state.appliedProviderRevision) return;
   const selected = data.providers.find(p => p.id === data.activeId) || null;
-  if (changed || state.providerState && data.revision > state.appliedProviderRevision) applyProviderChange(selected, data.revision);
+  const activeChanged = state.providerState && state.providerState.activeId !== data.activeId;
+  if (changed || activeChanged) applyProviderChange(selected, data.revision);
   state.appliedProviderRevision = data.revision;
   state.providerState = data; state.activeProvider = selected;
   syncPreferences(); renderProviders();
@@ -1158,7 +1199,6 @@ function renderProviders() {
     use.onclick = () => activateProvider(p.id).catch(report);
     const edit = document.createElement('button'); edit.className = 'text-button'; edit.textContent = '编辑'; edit.onclick = () => providerForm(p).catch(report);
     const remove = document.createElement('button'); remove.className = 'text-button danger'; remove.textContent = '删除'; remove.onclick = async () => {
-      if (state.sending) { toast('请先停止当前任务，再修改接口'); return; }
       if (!confirm('删除「' + p.name + '」及其保存的 Key？')) return;
       try { const result = await api('/providers/delete', { id: p.id, revision: state.providerState.revision }); await loadProviders(result, true); toast('接口已删除'); }
       catch (error) { report(error); }
@@ -1168,13 +1208,12 @@ function renderProviders() {
 }
 async function activateProvider(id) {
   if (!requireCore()) return;
-  if (state.sending) throw new Error('请先停止当前任务，再切换接口');
+  if (state.runningThreads.size) throw new Error('有会话正在执行；可以先添加并保存接口，待运行任务完成后再手动切换使用。');
   const result = await api('/providers/activate', { id, revision: state.providerState.revision });
   await loadProviders(result, true); toast(id ? '已切换接口，新会话将使用此接口' : '已切换到 Codex 原有配置');
 }
 async function providerForm(profile = null) {
   if (!requireCore()) return;
-  if (state.sending) throw new Error('请先停止当前任务，再修改接口');
   if (!state.providerState) await loadProviders();
   const revision = state.providerState.revision;
   let models = profile?.models ? [...profile.models] : [];
@@ -1200,9 +1239,12 @@ async function providerForm(profile = null) {
     if (reading) throw new Error('请等待模型列表读取完成');
     const value = payload(activate);
     if (!value.name || !value.baseUrl || !value.model) throw new Error('请填写接口名称、API 地址和默认模型');
+    const previousActiveId = state.providerState.activeId;
     const result = await api('/providers/save', value);
     $('provider-key').value = ''; state.editorDirty = false; closeModal(true);
-    await loadProviders(result, true); toast(activate ? '接口已保存并启用，可以开始新会话' : '接口已保存');
+    const activeChanged = activate || result.activeId !== previousActiveId || profile?.id === previousActiveId;
+    await loadProviders(result, activeChanged);
+    toast(activate ? '接口已保存并启用，可以开始新会话' : '接口已保存，未启用；需要时可在列表中手动点击「使用」');
   };
   if (!modal(profile ? '编辑模型接口' : '添加模型接口', form, [
     { label: '仅保存', run: () => save(false) }, { label: '保存并使用', style: 'accent-button', run: () => save(true) }

@@ -93,6 +93,22 @@ test('provider changes are blocked while a chat turn is active', async t => {
   assert.notEqual(bridge.providers.active(), null);
 });
 
+test('an inactive provider can be saved during a running turn without switching or restarting the core', async t => {
+  const { bridge, call } = await fixture(t);
+  const activeId = (await call('/providers/save', sample)).body.activeId;
+  bridge.rpc.activeTurns.add('running-turn');
+  const before = await call('/status');
+  const saved = await call('/providers/save', { ...sample, name: '稍后使用的接口', revision: 1, activate: false });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.activeId, activeId);
+  assert.equal(saved.body.providers.length, 2);
+  assert.equal(bridge.rpc.activeTurns.has('running-turn'), true);
+  const after = await call('/status');
+  assert.equal(after.body.eventCursor, before.body.eventCursor);
+  const activateWhileBusy = await call('/providers/activate', { id: saved.body.providers.find(p => p.id !== activeId).id, revision: 2 });
+  assert.equal(activateWhileBusy.status, 409);
+});
+
 test('model discovery uses the saved key and reports authentication errors without echoing secrets', async t => {
   let authorization, requests = 0, deny = false;
   const baseUrl = await remote(t, (req, res) => {

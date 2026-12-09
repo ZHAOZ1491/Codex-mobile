@@ -4,7 +4,7 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 SDK_JAR="${ANDROID_JAR:-/data/data/com.termux/files/home/RpfMobile/local-sdk/platforms/android-35/android.jar}"
 R8_JAR="${R8_JAR_PATH:-/data/data/com.termux/files/home/RpfMobile/r8-8.7.18.jar}"
 OUT="$ROOT/build"
-APK="$OUT/Codex-mobile-2.4.4.apk"
+APK="$OUT/Codex-mobile-2.4.5.apk"
 KEYSTORE="$ROOT/build/debug.keystore"
 if [[ ! -f "$SDK_JAR" || ! -f "$R8_JAR" ]]; then
   printf '%s\n' 'Set ANDROID_JAR and R8_JAR_PATH to your Android SDK / R8 locations.' >&2
@@ -22,7 +22,7 @@ aapt2 compile --dir "$ROOT/app/src/main/res" -o "$OUT/resources.zip"
 aapt2 link -o "$OUT/base.apk" -I "$SDK_JAR" -R "$OUT/resources.zip" \
   --manifest "$ROOT/app/src/main/AndroidManifest.xml" -A "$OUT/apk-assets" -0 zip \
   --java "$OUT/generated" --auto-add-overlay --min-sdk-version 26 --target-sdk-version 28 \
-  --version-code 12 --version-name 2.4.4
+  --version-code 13 --version-name 2.4.5
 javac -encoding UTF-8 -source 8 -target 8 -classpath "$SDK_JAR" -d "$OUT/classes" \
   "$ROOT/app/src/main/java/app/codex/termux/"*.java "$OUT/generated/app/codex/termux/R.java"
 classes=("$OUT/classes/app/codex/termux/"*.class)
@@ -39,5 +39,5 @@ apksigner verify --verbose "$APK.partial"
 mv "$APK.partial" "$APK"
 ls -lh "$APK"
 if [[ -d /storage/emulated/0/Download ]]; then
-  cp "$APK" /storage/emulated/0/Download/Codex-mobile-2.4.4.apk
+  cp "$APK" /storage/emulated/0/Download/Codex-mobile-2.4.5.apk
 fi
