@@ -26,7 +26,7 @@ async function app(t, handler = () => undefined) {
       if (route.startsWith('/events')) return;
       let response = handler(route, body);
       if (response === undefined) {
-        if (route === '/status') response = { app: 'codex-termux-app', version: '2.5.1', providerManagement: true, fileTransfer: true, packages:{manager:'apt',persistent:true,automaticInstall:true},
+        if (route === '/status') response = { app: 'codex-termux-app', version: '2.5.2', providerManagement: true, fileTransfer: true, packages:{manager:'apt',persistent:true,automaticInstall:true},
           providerRevision: providers.revision, activeProvider: providers.providers.find(p => p.id === providers.activeId) || null,
           pid: 42, eventCursor: 0, home: '/home/test', workspace: '/home/test/project', core: { version: '0.144.4' }, arch: 'arm64', gitInstalled: true, approvals: [], terminals: [] };
         else if (route === '/access') response = { roots: [], workspace: '/home/test/project', home: '/home/test', pdfText: false, maxUpload: 536870912 };
@@ -157,6 +157,17 @@ test('chat starts a real protocol turn and renders streaming messages safely', a
   assert.match(w.document.getElementById('message-answer-1').textContent, /<img src=x/);
   w.__testHandleEvent({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } });
   assert.equal(w.document.getElementById('send-button').disabled, false);
+});
+
+test('slash-prefixed chat text is sent as a prompt instead of opening the terminal', async t => {
+  const { w, requests, click } = await app(t);
+  w.document.getElementById('prompt').value = '/storage/emulated/0/Documents/project';
+  await click('send-button');
+  const turn = requests.find(request => request.body.method === 'turn/start');
+  assert.ok(turn);
+  assert.equal(turn.body.params.input[0].text, '/storage/emulated/0/Documents/project');
+  assert.equal(requests.some(request => request.route === '/terminal/start'), false);
+  assert.ok(w.document.getElementById('view-chat').classList.contains('active'));
 });
 
 test('a running chat can be left running while a new independent conversation starts', async t => {

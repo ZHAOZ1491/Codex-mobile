@@ -582,12 +582,6 @@ async function sendPrompt() {
   if (state.uploading || state.attachmentReads) { toast('请等待文件上传完成后再发送'); return; }
   const text = $('prompt').value.trim();
   if (!text && !state.attachments.length) return;
-  if (text.startsWith('/')) {
-    await startTerminal([], 'codex', '');
-    $('prompt').value = ''; $('prompt').style.height = '';
-    toast('已打开原版 Codex，加载完成后输入 ' + text);
-    return;
-  }
   const input = [];
   if (text) input.push({ type: 'text', text });
   for (const attachment of state.attachments) if (attachment.kind === 'image' || !attachment.kind) input.push({ type: 'localImage', path: attachment.path });

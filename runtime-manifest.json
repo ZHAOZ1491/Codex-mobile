@@ -1,5 +1,5 @@
 {
-  "version": "2.5.1",
+  "version": "2.5.2",
   "abi": "arm64-v8a",
   "nodeVersion": "v24.22.3",
   "coreVersion": "0.144.4-zh.1",

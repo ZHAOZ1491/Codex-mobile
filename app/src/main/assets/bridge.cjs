@@ -20,7 +20,7 @@ const STANDALONE = process.env.CODEX_MOBILE_STANDALONE === '1';
 const quote = s => "'" + String(s).replace(/'/g, "'\\''") + "'";
 const digest = data => crypto.createHash('sha256').update(data).digest('hex');
 const failure = (message, status = 400) => Object.assign(new Error(message), { status });
-const APP_VERSION = '2.5.1';
+const APP_VERSION = '2.5.2';
 function spawn(command,args,options={}) {
   const target=packageRuntime.invocation(command,args,options);
   const wrapped=target.command!==command;
