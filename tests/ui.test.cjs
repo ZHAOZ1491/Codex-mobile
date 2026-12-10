@@ -26,7 +26,7 @@ async function app(t, handler = () => undefined) {
       if (route.startsWith('/events')) return;
       let response = handler(route, body);
       if (response === undefined) {
-        if (route === '/status') response = { app: 'codex-termux-app', version: '2.4.6', providerManagement: true, fileTransfer: true, packages:{manager:'apt',persistent:true,automaticInstall:true},
+        if (route === '/status') response = { app: 'codex-termux-app', version: '2.4.7', providerManagement: true, fileTransfer: true, packages:{manager:'apt',persistent:true,automaticInstall:true},
           providerRevision: providers.revision, activeProvider: providers.providers.find(p => p.id === providers.activeId) || null,
           pid: 42, eventCursor: 0, home: '/home/test', workspace: '/home/test/project', core: { version: '0.144.4' }, arch: 'arm64', gitInstalled: true, approvals: [], terminals: [] };
         else if (route === '/access') response = { roots: [], workspace: '/home/test/project', home: '/home/test', pdfText: false, maxUpload: 536870912 };
@@ -270,27 +270,30 @@ test('chat navigation uses a vertical conversation scrubber and exports the sele
 test('chat display mode toggles between organized details and chronological raw output without losing events', async t => {
   const { w, click } = await app(t);
   w.__testHandleEvent({ method: 'turn/started', params: { turn: { id: 'raw-turn' } } });
+  w.__testHandleEvent({ method: 'item/completed', params: { turnId: 'raw-turn', item: { id: 'raw-user', type: 'userMessage', content: [{ type: 'text', text: '为什么刚才的问题不见了？' }] } } });
   w.__testHandleEvent({ method: 'item/completed', params: { turnId: 'raw-turn', item: { id: 'raw-note', type: 'agentMessage', phase: 'commentary', text: '中途进度说明' } } });
   w.__testHandleEvent({ method: 'item/completed', params: { turnId: 'raw-turn', item: { id: 'raw-command', type: 'commandExecution', command: 'npm test', aggregatedOutput: '测试输出', status: 'completed' } } });
   w.__testHandleEvent({ method: 'item/completed', params: { turnId: 'raw-turn', item: { id: 'raw-answer', type: 'agentMessage', phase: 'final_answer', text: '**最终回复**' } } });
   const turn = w.document.querySelector('.conversation-turn');
   assert.equal(turn.querySelector('.execution-group').hidden, false);
   assert.equal(turn.querySelector('.execution-group').open, true);
-  await click('chat-view-toggle');
+  w.document.querySelector('[data-chat-mode="raw"]').click(); await wait(15);
   assert.equal(w.document.body.classList.contains('chat-raw'), true);
   assert.equal(w.document.getElementById('chat-scrollbar').classList.contains('visible'), false);
   assert.equal(turn.querySelector('.execution-group').hidden, true);
   assert.equal(turn.querySelector('.raw-turn-output').hidden, false);
   assert.equal(turn.querySelectorAll('.raw-turn-output .execution-group, .raw-turn-output .todo-item').length, 0);
-  assert.deepEqual([...turn.querySelector('.raw-turn-entries').children].map(node => node.id), ['message-raw-note', 'message-raw-command', 'message-raw-answer']);
+  assert.deepEqual([...turn.querySelector('.raw-turn-entries').children].map(node => node.id), ['message-raw-user', 'message-raw-note', 'message-raw-command', 'message-raw-answer']);
   assert.equal(turn.querySelector('#message-raw-note .message-content').textContent, '中途进度说明');
   assert.equal(turn.querySelector('#message-raw-command .tool-content').textContent, '测试输出');
   assert.equal(turn.querySelector('#message-raw-answer .message-content').textContent, '**最终回复**');
-  await click('chat-view-toggle');
+  assert.match(turn.querySelector('.raw-turn-output').textContent, /为什么刚才的问题不见了？/);
+  w.document.querySelector('[data-chat-mode="organized"]').click(); await wait(15);
   assert.equal(w.document.body.classList.contains('chat-raw'), false);
   assert.equal(turn.querySelector('.raw-turn-output').hidden, true);
   assert.equal(turn.querySelector('.execution-group').hidden, false);
   assert.equal(turn.querySelector('#message-raw-answer').closest('.turn-answer') !== null, true);
+  assert.match(turn.querySelector('.turn-user').textContent, /为什么刚才的问题不见了？/);
 });
 
 test('permission approvals return permission profiles instead of command decisions', async t => {

@@ -200,9 +200,11 @@ function setChatDisplay(mode) {
   state.chatDisplay = mode === 'raw' ? 'raw' : 'organized';
   store('chatDisplay', state.chatDisplay);
   document.body.classList.toggle('chat-raw', state.chatDisplay === 'raw');
-  const button = $('chat-view-toggle');
-  button.textContent = state.chatDisplay === 'raw' ? '整理视图' : '原样输出';
-  button.setAttribute('aria-label', state.chatDisplay === 'raw' ? '切换到整理视图' : '切换到原样输出');
+  document.querySelectorAll('.chat-mode-button').forEach(button => {
+    const active = button.dataset.chatMode === state.chatDisplay;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
   for (const turn of turnViews.values()) updateProcess(turn);
 }
 function turnView(id = null) {
@@ -383,7 +385,8 @@ function syncTodoSteps(turn, process) {
 }
 function updateProcess(turn) {
   if (state.chatDisplay === 'raw') {
-    arrangeEntries(turn.rawEntries, [...turn.user.children, ...turn.entries]);
+    const retainedUsers = [...turn.rawEntries.children].filter(node => node.classList.contains('user'));
+    arrangeEntries(turn.rawEntries, [...retainedUsers, ...turn.user.children, ...turn.entries]);
     turn.element.classList.add('raw-view');
     turn.raw.hidden = false; turn.user.hidden = true;
     turn.todoPanel.hidden = true; turn.process.hidden = true; turn.answer.hidden = true;
@@ -1416,7 +1419,7 @@ $('messages-progress').addEventListener('input', () => {
   box.scrollTop = Math.max(0, box.scrollHeight - box.clientHeight) * Number($('messages-progress').value) / 1000;
 });
 on('messages-top', () => scrollEdge($('messages'), 'top')); on('messages-bottom', () => scrollEdge($('messages'), 'bottom'));
-on('chat-view-toggle', () => setChatDisplay(state.chatDisplay === 'raw' ? 'organized' : 'raw'));
+document.querySelectorAll('.chat-mode-button').forEach(button => button.onclick = () => setChatDisplay(button.dataset.chatMode));
 on('export-thread-button', exportThread);
 $('prompt').addEventListener('input', () => { $('prompt').style.height = 'auto'; $('prompt').style.height = Math.min($('prompt').scrollHeight, 150) + 'px'; });
 $('prompt').addEventListener('keydown', event => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sendPrompt().catch(report); } });

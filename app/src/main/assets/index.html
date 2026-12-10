@@ -20,7 +20,7 @@
     <div class="brand"><span class="brand-mark">⌘</span><span class="wordmark">Codex<span class="wordmark-hyphen">-</span><em>mobile</em></span></div>
     <button class="connection" id="connection-button"><i id="connection-dot"></i><span id="connection-label">未连接</span></button>
   </header>
-  <div class="project-bar"><button id="workspace-button"><svg><use href="#i-folder"/></svg><span id="workspace-label">选择项目</span><span class="muted">⌄</span></button><div class="chat-view-actions"><button id="chat-view-toggle" class="outline-button" aria-label="切换聊天显示方式">原样输出</button><button id="export-thread-button" class="outline-button">导出会话</button></div><button id="new-thread-button" class="icon-button small" aria-label="新会话"><svg><use href="#i-plus"/></svg></button></div>
+  <div class="project-bar"><button id="workspace-button"><svg><use href="#i-folder"/></svg><span id="workspace-label">选择项目</span><span class="muted">⌄</span></button><div class="chat-view-actions"><div class="chat-view-switch" role="group" aria-label="聊天显示方式"><button class="chat-mode-button" data-chat-mode="organized" aria-pressed="true">整理</button><button class="chat-mode-button" data-chat-mode="raw" aria-pressed="false">原样</button></div><button id="export-thread-button" class="outline-button">导出会话</button></div><button id="new-thread-button" class="icon-button small" aria-label="新会话"><svg><use href="#i-plus"/></svg></button></div>
   <main>
     <section id="view-chat" class="view active">
       <div id="chat-scrollbar" class="chat-scrollbar"><button id="messages-top" aria-label="跳到会话顶部">⌃</button><input id="messages-progress" type="range" min="0" max="1000" value="1000" aria-label="拖动浏览会话"><button id="messages-bottom" aria-label="跳到会话底部">⌄</button></div>

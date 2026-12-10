@@ -41,7 +41,7 @@ async function main(){
   const signer=execFileSync('apksigner',['verify','--verbose','--print-certs',apk],{encoding:'utf8',timeout:120000});
   assert.ok(signer.includes('9a88e343b1d9da935f05ac8dc54317609eeced5de7307086048aa4e6ef9fd2ff'),'Upgrade certificate changed');
   const badging=execFileSync('aapt2',['dump','badging',apk],{encoding:'utf8'});
-  assert.ok(badging.includes("versionCode='14' versionName='"+VERSION+"'"));
+  assert.ok(badging.includes("versionCode='15' versionName='"+VERSION+"'"));
   assert.ok(badging.includes("application-label:'Codex-mobile'"),'App label is stale');
   assert.ok(!badging.includes('com.termux.permission.RUN_COMMAND'));
   for(const permission of ['android.permission.WAKE_LOCK','android.permission.POST_PROMOTED_NOTIFICATIONS'])assert.ok(badging.includes(permission),'Missing screen/progress permission '+permission);

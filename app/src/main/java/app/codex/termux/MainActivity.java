@@ -250,7 +250,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void notificationSettings(){runOnUiThread(()->{try{startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()));}catch(Exception e){error("无法打开系统通知设置");}});}
         @JavascriptInterface public void nativeNotificationSettings(){runOnUiThread(()->{try{NativeTaskNotification.openSettings(MainActivity.this);}catch(RuntimeException unavailable){error("无法打开系统通知设置");}});}
         @JavascriptInterface public String deviceInfo() {
-            try { return new JSONObject().put("standalone", true).put("version", "2.4.6").put("android", Build.VERSION.RELEASE)
+            try { return new JSONObject().put("standalone", true).put("version", "2.4.7").put("android", Build.VERSION.RELEASE)
                 .put("status", getSharedPreferences("runtime", MODE_PRIVATE).getString("status", "等待启动"))
                 .put("storage", Build.VERSION.SDK_INT >= 30 ? android.os.Environment.isExternalStorageManager() : checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED).toString(); }
             catch (Exception e) { return "{}"; }
