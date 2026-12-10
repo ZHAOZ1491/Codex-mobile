@@ -26,7 +26,7 @@ async function app(t, handler = () => undefined) {
       if (route.startsWith('/events')) return;
       let response = handler(route, body);
       if (response === undefined) {
-        if (route === '/status') response = { app: 'codex-termux-app', version: '2.4.8', providerManagement: true, fileTransfer: true, packages:{manager:'apt',persistent:true,automaticInstall:true},
+        if (route === '/status') response = { app: 'codex-termux-app', version: '2.4.9', providerManagement: true, fileTransfer: true, packages:{manager:'apt',persistent:true,automaticInstall:true},
           providerRevision: providers.revision, activeProvider: providers.providers.find(p => p.id === providers.activeId) || null,
           pid: 42, eventCursor: 0, home: '/home/test', workspace: '/home/test/project', core: { version: '0.144.4' }, arch: 'arm64', gitInstalled: true, approvals: [], terminals: [] };
         else if (route === '/access') response = { roots: [], workspace: '/home/test/project', home: '/home/test', pdfText: false, maxUpload: 536870912 };
@@ -270,6 +270,8 @@ test('chat navigation uses a vertical conversation scrubber and exports the sele
 
 test('chat display mode toggles between organized details and chronological raw output without losing events', async t => {
   const { w, click } = await app(t);
+  assert.equal(w.document.querySelector('[data-chat-mode="organized"]').textContent, '整理视图');
+  assert.equal(w.document.querySelector('[data-chat-mode="raw"]').textContent, '原始记录');
   w.__testHandleEvent({ method: 'turn/started', params: { turn: { id: 'raw-turn' } } });
   w.__testHandleEvent({ method: 'item/completed', params: { turnId: 'raw-turn', item: { id: 'raw-user', type: 'userMessage', content: [{ type: 'text', text: '为什么刚才的问题不见了？' }] } } });
   w.__testHandleEvent({ method: 'item/completed', params: { turnId: 'raw-turn', item: { id: 'raw-note', type: 'agentMessage', phase: 'commentary', text: '中途进度说明' } } });
