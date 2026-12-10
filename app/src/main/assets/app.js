@@ -689,22 +689,60 @@ async function loadHistory(more = false) {
   $('history-more').classList.toggle('hidden', !result.nextCursor);
   if (!$('history-list').children.length) $('history-list').innerHTML = '<div class="empty-list">这里还没有会话。<br>创建一个任务开始吧。</div>';
 }
-async function exportThread() {
+function exportThread() {
+  if (!state.threadId) { toast('当前没有可导出的会话记录'); return; }
+  modal('导出会话', '<p>选择导出内容格式。</p><p class="fine-print">纯问答只包含你的问题和 Codex 回复；完整记录还包含思考、命令和工具执行过程。</p>', [
+    { label: '纯问答', run: async () => { closeModal(true); await exportThreadFormat('qa'); } },
+    { label: '完整记录', style: 'accent-button', run: async () => { closeModal(true); await exportThreadFormat('full'); } }
+  ]);
+}
+async function exportThreadFormat(format) {
   if (!state.threadId) { toast('当前没有可导出的会话记录'); return; }
   state.thread = (await rpc('thread/resume', { threadId: state.threadId })).thread;
   const lines = ['# ' + (state.thread.name || state.threadId), '', '会话 ID：' + state.threadId, '项目：' + (state.thread.cwd || ''), ''];
   for (const turn of state.thread.turns || []) {
-    lines.push('## 任务 ' + (turn.id || ''), '');
+    if (format !== 'qa') lines.push('## 任务 ' + (turn.id || ''), '');
+    const assistantMarker = lines.length;
+    const assistantText = [];
     for (const item of turn.items || []) {
+      if (item.type === 'agentMessage') {
+        const text = String(item.text || '').trim();
+        const isAnswer = format !== 'qa' || item.phase !== 'commentary';
+        if (isAnswer && text) assistantText.push(text);
+        continue;
+      }
+      if (format === 'qa') {
+        if (item.type === 'userMessage') lines.push('## 用户', '', (item.content || []).map(part => part.text || (part.type === 'image' || part.type === 'localImage' ? '[图片]' : '')).filter(Boolean).join('\n'), '');
+        continue;
+      }
       if (item.type === 'userMessage') lines.push('### 用户', '', (item.content || []).map(part => part.text || (part.type === 'image' || part.type === 'localImage' ? '[图片]' : '')).filter(Boolean).join('\n'), '');
-      else if (item.type === 'agentMessage') lines.push('### Codex', '', item.text || '', '');
       else if (item.type === 'commandExecution') lines.push('### 执行：' + (item.command || ''), '', '```text', item.aggregatedOutput || '', '```', '');
       else lines.push('### ' + (item.type || '记录'), '', JSON.stringify(item, null, 2), '');
     }
+    const merged = mergeExportText(assistantText);
+    if (merged) {
+      if (format === 'qa') lines.push('## Codex', '', merged, '');
+      else lines.splice(assistantMarker, 0, '### Codex', '', merged, '');
+    }
   }
-  const filename = 'codex-session-' + String(state.threadId).replace(/[^a-zA-Z0-9_-]/g, '_') + '.md';
+  const filename = 'codex-session-' + String(state.threadId).replace(/[^a-zA-Z0-9_-]/g, '_') + (format === 'qa' ? '-qa' : '') + '.md';
   if (!Native.exportText) throw new Error('当前 App 版本不支持会话导出，请更新后重试');
   Native.exportText(filename, lines.join('\n'));
+}
+function mergeExportText(parts) {
+  let result = '';
+  for (const raw of parts) {
+    const text = String(raw || '').trim();
+    if (!text) continue;
+    if (!result) { result = text; continue; }
+    if (text === result || result.endsWith(text)) continue;
+    if (text.startsWith(result)) { result = text; continue; }
+    const overlapLimit = Math.min(result.length, text.length);
+    let overlap = overlapLimit;
+    while (overlap > 0 && result.slice(-overlap) !== text.slice(0, overlap)) overlap--;
+    result += (result.endsWith('\n') || text.startsWith('\n') ? '' : '\n') + text.slice(overlap);
+  }
+  return result;
 }
 function threadMenu(thread) {
   modal('会话操作', '<p>' + esc(thread.name || thread.preview || thread.id) + '</p>', [

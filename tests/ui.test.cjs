@@ -26,7 +26,7 @@ async function app(t, handler = () => undefined) {
       if (route.startsWith('/events')) return;
       let response = handler(route, body);
       if (response === undefined) {
-        if (route === '/status') response = { app: 'codex-termux-app', version: '2.4.9', providerManagement: true, fileTransfer: true, packages:{manager:'apt',persistent:true,automaticInstall:true},
+        if (route === '/status') response = { app: 'codex-termux-app', version: '2.5.1', providerManagement: true, fileTransfer: true, packages:{manager:'apt',persistent:true,automaticInstall:true},
           providerRevision: providers.revision, activeProvider: providers.providers.find(p => p.id === providers.activeId) || null,
           pid: 42, eventCursor: 0, home: '/home/test', workspace: '/home/test/project', core: { version: '0.144.4' }, arch: 'arm64', gitInstalled: true, approvals: [], terminals: [] };
         else if (route === '/access') response = { roots: [], workspace: '/home/test/project', home: '/home/test', pdfText: false, maxUpload: 536870912 };
@@ -244,7 +244,13 @@ test('history resumes persisted content and model selection updates preferences'
 });
 
 test('chat navigation uses a vertical conversation scrubber and exports the selected full history', async t => {
-  const { w, exports, click } = await app(t);
+  const transcript = { id: 'thread-1', cwd: '/home/test/project', turns: [{ id: 'turn-1', status: 'completed', items: [
+    { id: 'user-q', type: 'userMessage', content: [{ type: 'text', text: '用户问题' }] },
+    { id: 'interim', type: 'agentMessage', phase: 'commentary', text: '中间说明' },
+    { id: 'tool', type: 'commandExecution', command: 'npm test', aggregatedOutput: '测试输出' },
+    { id: 'answer', type: 'agentMessage', phase: 'final_answer', text: '最终回答' }
+  ] }] };
+  const { w, exports, click } = await app(t, (route, body) => route === '/rpc' && body.method === 'thread/resume' ? { thread: transcript } : undefined);
   assert.ok(w.document.querySelector('#chat-scrollbar #messages-progress'));
   assert.ok(w.document.querySelector('#chat-scrollbar #messages-top'));
   assert.ok(w.document.querySelector('#chat-scrollbar #messages-bottom'));
@@ -263,9 +269,56 @@ test('chat navigation uses a vertical conversation scrubber and exports the sele
   assert.equal(messages.scrollTop, 800);
   await click('history-button'); w.document.querySelector('.history-item>button').click(); await wait(15);
   await click('export-thread-button');
+  assert.match(w.document.getElementById('modal-body').textContent, /纯问答/);
+  [...w.document.querySelectorAll('#modal-actions button')].find(button => button.textContent === '完整记录').click(); await wait(25);
   assert.equal(exports.length, 1);
   assert.equal(exports[0].name, 'codex-session-thread-1.md');
-  assert.match(exports[0].content, /历史内容/);
+  assert.match(exports[0].content, /npm test/);
+  assert.match(exports[0].content, /中间说明/);
+});
+
+test('pure Q&A export contains only user questions and a deduplicated assistant answer', async t => {
+  const transcript = { id: 'thread-1', cwd: '/home/test/project', turns: [{ id: 'turn-1', status: 'completed', items: [
+    { id: 'user-q', type: 'userMessage', content: [{ type: 'text', text: '用户问题' }] },
+    { id: 'interim', type: 'agentMessage', phase: 'commentary', text: '中间说明' },
+    { id: 'answer-part-1', type: 'agentMessage', phase: 'final_answer', text: '这是回复的第一部分' },
+    { id: 'answer-part-2', type: 'agentMessage', phase: 'final_answer', text: '这是回复的第一部分\n这是回复的第二部分' },
+    { id: 'answer-duplicate', type: 'agentMessage', phase: 'final_answer', text: '这是回复的第一部分\n这是回复的第二部分' },
+    { id: 'tool', type: 'commandExecution', command: 'npm test', aggregatedOutput: '测试输出' },
+    { id: 'empty-answer', type: 'agentMessage', phase: 'final_answer', text: '  ' }
+  ] }] };
+  const { w, exports, click } = await app(t, (route, body) => route === '/rpc' && body.method === 'thread/resume' ? { thread: transcript } : undefined);
+  await click('history-button'); w.document.querySelector('.history-item>button').click(); await wait(15);
+  await click('export-thread-button');
+  [...w.document.querySelectorAll('#modal-actions button')].find(button => button.textContent === '纯问答').click(); await wait(25);
+  assert.equal(exports.length, 1);
+  assert.equal(exports[0].name, 'codex-session-thread-1-qa.md');
+  assert.match(exports[0].content, /用户问题/);
+  assert.match(exports[0].content, /这是回复的第一部分\n这是回复的第二部分/);
+  assert.equal((exports[0].content.match(/## Codex/g) || []).length, 1);
+  assert.equal((exports[0].content.match(/这是回复的第一部分/g) || []).length, 1);
+  assert.doesNotMatch(exports[0].content, /空回答|## Codex\n\n\s*$/);
+  assert.doesNotMatch(exports[0].content, /npm test|测试输出|中间说明|## 任务/);
+});
+
+test('full session export has one Codex block per turn and folds repeated response snapshots', async t => {
+  const transcript = { id: 'thread-1', cwd: '/home/test/project', turns: [{ id: 'turn-1', status: 'completed', items: [
+    { id: 'user-q', type: 'userMessage', content: [{ type: 'text', text: '用户问题' }] },
+    { id: 'answer-part-1', type: 'agentMessage', phase: 'final_answer', text: '回复第一段' },
+    { id: 'tool', type: 'commandExecution', command: 'npm test', aggregatedOutput: '测试输出' },
+    { id: 'answer-part-2', type: 'agentMessage', phase: 'final_answer', text: '回复第一段\n回复第二段' },
+    { id: 'answer-duplicate', type: 'agentMessage', phase: 'final_answer', text: '回复第一段\n回复第二段' }
+  ] }] };
+  const { w, exports, click } = await app(t, (route, body) => route === '/rpc' && body.method === 'thread/resume' ? { thread: transcript } : undefined);
+  await click('history-button'); w.document.querySelector('.history-item>button').click(); await wait(15);
+  await click('export-thread-button');
+  [...w.document.querySelectorAll('#modal-actions button')].find(button => button.textContent === '完整记录').click(); await wait(25);
+  assert.equal(exports.length, 1);
+  assert.equal(exports[0].name, 'codex-session-thread-1.md');
+  assert.equal((exports[0].content.match(/### Codex/g) || []).length, 1);
+  assert.equal((exports[0].content.match(/回复第一段/g) || []).length, 1);
+  assert.match(exports[0].content, /执行：npm test/);
+  assert.match(exports[0].content, /测试输出/);
 });
 
 test('chat display mode toggles between organized details and chronological raw output without losing events', async t => {
