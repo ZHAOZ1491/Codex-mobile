@@ -67,7 +67,7 @@ async function prepareEnvironment({seedPrefix=process.env.PREFIX,home=process.en
     if(fs.existsSync(root))throw new Error('软件包目录尚未完成初始化；请保留数据并查看 runtime.log。');
     const staging=root+'.installing';
     await fsp.rm(staging,{recursive:true,force:true});
-    const prefix=path.join(staging,'files/usr');await fsp.mkdir(prefix,{recursive:true});
+    const prefix=path.join(staging,'files/usr');await fsp.mkdir(path.dirname(prefix),{recursive:true});
     const archive=path.join(seedPrefix,'share/codex/package-bootstrap.zip');
     const hash=crypto.createHash('sha256');for await(const chunk of fs.createReadStream(archive))hash.update(chunk);
     if(hash.digest('hex')!==manifest.bootstrap.sha256)throw new Error('基础软件包归档校验失败');

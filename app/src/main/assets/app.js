@@ -6,6 +6,7 @@ const saved = (key, fallback) => { try { return JSON.parse(localStorage.getItem(
 const store = (key, value) => localStorage.setItem(key, JSON.stringify(value));
 const state = { view: 'chat', connected: false, connecting: false, status: null, thread: null,
   threadId: saved('activeThread', null), turnId: null, sending: false, cursor: 0, eventsRunning: false,
+  chatDisplay: saved('chatDisplay', 'organized'),
   preferences: saved('preferences', { model: '', effort: '', approval: 'on-request', sandbox: 'workspace-write' }),
   filesPath: '', file: null, config: null, editorDirty: false, attachments: [],
   historyCursor: null, archived: false, approvals: [], approvalOpen: false,
@@ -195,6 +196,15 @@ function clearMessages() {
   turnViews.clear(); renderTurnId = null;
   $('welcome').classList.remove('hidden'); state.pendingUser = null;
 }
+function setChatDisplay(mode) {
+  state.chatDisplay = mode === 'raw' ? 'raw' : 'organized';
+  store('chatDisplay', state.chatDisplay);
+  document.body.classList.toggle('chat-raw', state.chatDisplay === 'raw');
+  const button = $('chat-view-toggle');
+  button.textContent = state.chatDisplay === 'raw' ? '整理视图' : '原样输出';
+  button.setAttribute('aria-label', state.chatDisplay === 'raw' ? '切换到整理视图' : '切换到原样输出');
+  for (const turn of turnViews.values()) updateProcess(turn);
+}
 function turnView(id = null) {
   id = id || renderTurnId || state.turnId || 'unassigned';
   let turn = turnViews.get(id);
@@ -222,8 +232,10 @@ function turnView(id = null) {
     todoPanel.append(todoHeading, todoList);
     const answer = document.createElement('div'); answer.className = 'turn-answer';
     element.append(user, todoPanel, process, answer); $('messages').append(element);
+    const raw = document.createElement('div'); raw.className = 'raw-turn-output';
+    const rawEntries = document.createElement('div'); rawEntries.className = 'raw-turn-entries'; raw.append(rawEntries); element.append(raw);
     turn = { id, element, user, todoPanel, todoList, todoCount, todoCurrent, process, items, answer, count, status, hint,
-      entries: [], plan: [], todoMode: false, todoSteps: [], phase: 'inProgress', finished: false, processComplete: false, startedAt: state.sending ? Date.now() : null, elapsed: null };
+      raw, rawEntries, entries: [], plan: [], todoMode: false, todoSteps: [], phase: 'inProgress', finished: false, processComplete: false, startedAt: state.sending ? Date.now() : null, elapsed: null };
     turnViews.set(id, turn);
   }
   return turn;
@@ -370,6 +382,26 @@ function syncTodoSteps(turn, process) {
   for (const step of turn.todoSteps) arrangeEntries(step.content, step.items);
 }
 function updateProcess(turn) {
+  if (state.chatDisplay === 'raw') {
+    arrangeEntries(turn.rawEntries, [...turn.user.children, ...turn.entries]);
+    turn.element.classList.add('raw-view');
+    turn.raw.hidden = false; turn.user.hidden = true;
+    turn.todoPanel.hidden = true; turn.process.hidden = true; turn.answer.hidden = true;
+    for (const node of turn.entries) {
+      if (!node.classList.contains('assistant')) continue;
+      const content = node.querySelector('.message-content');
+      content.textContent = node._text || '';
+      node._renderedText = node._text; node._renderedInterim = null;
+      node.hidden = !node._text.trim();
+    }
+    turn.process.classList.toggle('running', !turn.finished);
+    turn.process.classList.toggle('has-errors', turn.phase === 'failed');
+    return;
+  }
+  turn.element.classList.remove('raw-view');
+  turn.raw.hidden = true; turn.user.hidden = false; turn.answer.hidden = false;
+  const rawUsers = [...turn.rawEntries.children].filter(node => node.classList.contains('user'));
+  if (rawUsers.length) arrangeEntries(turn.user, rawUsers);
   const explicitFinal = turn.entries.some(node => node._phase === 'final_answer');
   const last = turn.finished && turn.phase === 'completed' && !explicitFinal ? turn.entries.filter(node => !node.classList.contains('error')).slice(-1)[0] : null;
   const legacyFinal = last?.classList.contains('assistant') && !last._phase ? last : null;
@@ -390,6 +422,8 @@ function updateProcess(turn) {
   }
   if (turn.todoMode) syncTodoSteps(turn, process);
   arrangeEntries(turn.items, turn.todoMode ? [] : process); arrangeEntries(turn.answer, answers);
+  turn.raw.hidden = state.chatDisplay !== 'raw';
+  turn.user.hidden = state.chatDisplay === 'raw';
   turn.todoPanel.hidden = !turn.todoMode;
   turn.process.hidden = turn.todoMode || process.length === 0;
   turn.count.textContent = process.length + ' 条';
@@ -426,7 +460,8 @@ function addMessage(role, text = '', id = 'local-' + Date.now() + '-' + Math.ran
     if (role === 'user' && !options.turnId) $('messages').append(node);
     else {
       const turn = turnView(options.turnId);
-      (role === 'user' ? turn.user : turn.answer).append(node);
+      if (role === 'user') turn.user.append(node);
+      else turn.answer.append(node);
       node._turn = turn;
     }
   }
@@ -435,6 +470,7 @@ function addMessage(role, text = '', id = 'local-' + Date.now() + '-' + Math.ran
   if (role === 'user' || role === 'error') content.textContent = text;
   if (role === 'error') node._processError = options.process === true;
   if (role === 'assistant' && options.phase) node._phase = options.phase;
+  if (role === 'user' && node._turn) updateProcess(node._turn);
   if (role !== 'user') {
     const turn = node._turn || turnView(options.turnId);
     registerEntry(turn, node); updateProcess(turn);
@@ -498,8 +534,12 @@ function renderItem(item, turnId = null, completed = null) {
       }
       return c.type === 'image' || c.type === 'localImage' ? '[图片]' : '';
     }).filter(Boolean).join('\n');
-    if (state.pendingUser) { const pending = state.pendingUser; pending.id = 'message-' + item.id; turnView(turnId).user.append(pending); state.pendingUser = null; return pending; }
-    return addMessage('user', text, item.id, { turnId: turnView(turnId).id });
+    if (state.pendingUser) {
+      const pending = state.pendingUser; pending.id = 'message-' + item.id;
+      const turn = turnView(turnId); turn.user.append(pending); state.pendingUser = null; updateProcess(turn); return pending;
+    }
+    const turn = turnView(turnId), node = addMessage('user', text, item.id, { turnId: turn.id });
+    updateProcess(turn); return node;
   }
   if (item.type === 'agentMessage') {
     const node = document.getElementById('message-' + item.id);
@@ -1376,6 +1416,7 @@ $('messages-progress').addEventListener('input', () => {
   box.scrollTop = Math.max(0, box.scrollHeight - box.clientHeight) * Number($('messages-progress').value) / 1000;
 });
 on('messages-top', () => scrollEdge($('messages'), 'top')); on('messages-bottom', () => scrollEdge($('messages'), 'bottom'));
+on('chat-view-toggle', () => setChatDisplay(state.chatDisplay === 'raw' ? 'organized' : 'raw'));
 on('export-thread-button', exportThread);
 $('prompt').addEventListener('input', () => { $('prompt').style.height = 'auto'; $('prompt').style.height = Math.min($('prompt').scrollHeight, 150) + 'px'; });
 $('prompt').addEventListener('keydown', event => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sendPrompt().catch(report); } });
@@ -1451,5 +1492,5 @@ function resizeViewport() {
 }
 window.visualViewport?.addEventListener('resize', resizeViewport); window.addEventListener('resize', resizeViewport);
 document.addEventListener('visibilitychange', () => { if(!document.hidden)syncPresentation();if (!document.hidden && state.connected) { updateStatus().then(showNextApproval).catch(() => setConnected(false)); fitTerminal(); } });
-initializeTools(); syncPreferences(); syncPresentation(); resizeViewport(); renderTerminalTabs();
+initializeTools(); setChatDisplay(state.chatDisplay); syncPreferences(); syncPresentation(); resizeViewport(); renderTerminalTabs();
 connect();

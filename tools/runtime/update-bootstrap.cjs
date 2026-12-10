@@ -9,9 +9,12 @@ async function prepareUpdatedBootstrap({manifest,data,nativeDir,build}){
  const cache=path.join(build,'runtime-packages'),archive=path.join(cache,'tuna-bootstrap.zip'),metadata=archive+'.json';
  try{
   const saved=JSON.parse(await fsp.readFile(metadata,'utf8'));
-  if(process.env.CODEX_REFRESH_BOOTSTRAP!=='1'&&saved.upstreamSha256===manifest.bootstrap.sha256&&saved.repository===repository.REPOSITORY&&Date.now()-Date.parse(saved.refreshedAt)<86400000&&await hash(archive)===saved.sha256){await fsp.copyFile(archive,path.join(data,'share/codex/package-bootstrap.zip'));return saved;}
+   const refreshAge=Date.now()-Date.parse(saved.refreshedAt);
+   if(process.env.CODEX_REFRESH_BOOTSTRAP!=='1'&&saved.upstreamSha256===manifest.bootstrap.sha256&&saved.repository===repository.REPOSITORY&&
+      (process.env.CODEX_REUSE_BOOTSTRAP==='1'||refreshAge<86400000)&&await hash(archive)===saved.sha256){await fsp.copyFile(archive,path.join(data,'share/codex/package-bootstrap.zip'));return saved;}
  }catch{}
- const work=path.join(build,'bootstrap-update');await fsp.rm(work,{recursive:true,force:true});
+  const work=path.join(build,'bootstrap-update');await fsp.rm(work,{recursive:true,force:true});
+  await fsp.rm(path.join(work,'packages.installing'),{recursive:true,force:true});
  const seed=path.join(work,'seed'),home=path.join(work,'home');
  for(const name of ['bin','lib','tmp','share/codex'])await fsp.mkdir(path.join(seed,name),{recursive:true});await fsp.mkdir(home,{recursive:true});
  await fsp.copyFile(path.join(data,'share/codex/package-bootstrap.zip'),path.join(seed,'share/codex/package-bootstrap.zip'));
