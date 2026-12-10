@@ -26,7 +26,7 @@ async function app(t, handler = () => undefined) {
       if (route.startsWith('/events')) return;
       let response = handler(route, body);
       if (response === undefined) {
-        if (route === '/status') response = { app: 'codex-termux-app', version: '2.4.7', providerManagement: true, fileTransfer: true, packages:{manager:'apt',persistent:true,automaticInstall:true},
+        if (route === '/status') response = { app: 'codex-termux-app', version: '2.4.8', providerManagement: true, fileTransfer: true, packages:{manager:'apt',persistent:true,automaticInstall:true},
           providerRevision: providers.revision, activeProvider: providers.providers.find(p => p.id === providers.activeId) || null,
           pid: 42, eventCursor: 0, home: '/home/test', workspace: '/home/test/project', core: { version: '0.144.4' }, arch: 'arm64', gitInstalled: true, approvals: [], terminals: [] };
         else if (route === '/access') response = { roots: [], workspace: '/home/test/project', home: '/home/test', pdfText: false, maxUpload: 536870912 };
@@ -253,6 +253,7 @@ test('chat navigation uses a vertical conversation scrubber and exports the sele
   assert.match(css, /\.chat-scrollbar input\[type=range\][^{]*\{[^}]*direction:ltr/);
   assert.match(css, /\.chat-scrollbar\{[^}]*opacity:0;[^}]*visibility:hidden/);
   assert.match(css, /\.chat-scrollbar\.visible\{opacity:\.58;visibility:visible/);
+  assert.doesNotMatch(css, /\.chat-raw\s+#chat-scrollbar\s*\{[^}]*display\s*:\s*none/);
   assert.match(script, /function revealChatScrollbar\(\)[\s\S]*setTimeout\(\(\) => bar\.classList\.remove\('visible'\), 1100\)/);
   const messages = w.document.getElementById('messages'), range = w.document.getElementById('messages-progress');
   Object.defineProperties(messages, { scrollHeight: { configurable: true, value: 1200 }, clientHeight: { configurable: true, value: 200 } });
@@ -280,6 +281,13 @@ test('chat display mode toggles between organized details and chronological raw 
   w.document.querySelector('[data-chat-mode="raw"]').click(); await wait(15);
   assert.equal(w.document.body.classList.contains('chat-raw'), true);
   assert.equal(w.document.getElementById('chat-scrollbar').classList.contains('visible'), false);
+  const scrollbar = w.document.getElementById('chat-scrollbar');
+  scrollbar.classList.add('visible');
+  assert.equal(scrollbar.classList.contains('visible'), true);
+  const messageScroller = w.document.getElementById('messages'), range = w.document.getElementById('messages-progress');
+  Object.defineProperties(messageScroller, { scrollHeight: { configurable: true, value: 1200 }, clientHeight: { configurable: true, value: 200 } });
+  range.value = '750'; range.dispatchEvent(new w.Event('input'));
+  assert.equal(messageScroller.scrollTop, 750);
   assert.equal(turn.querySelector('.execution-group').hidden, true);
   assert.equal(turn.querySelector('.raw-turn-output').hidden, false);
   assert.equal(turn.querySelectorAll('.raw-turn-output .execution-group, .raw-turn-output .todo-item').length, 0);
