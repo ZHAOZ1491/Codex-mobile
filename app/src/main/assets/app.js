@@ -5,7 +5,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const saved = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
 const store = (key, value) => localStorage.setItem(key, JSON.stringify(value));
 const state = { view: 'chat', connected: false, connecting: false, status: null, thread: null,
-  threadId: saved('activeThread', null), turnId: null, sending: false, cursor: 0, eventsRunning: false,
+  threadId: saved('activeThread', null), threadNames: saved('threadNames', {}), pendingThreadName: '', turnId: null, sending: false, cursor: 0, eventsRunning: false,
   chatDisplay: saved('chatDisplay', 'organized'),
   preferences: saved('preferences', { model: '', effort: '', approval: 'on-request', sandbox: 'workspace-write' }),
   filesPath: '', file: null, config: null, editorDirty: false, attachments: [],
@@ -50,6 +50,16 @@ function setConnected(value) {
   $('connection-label').textContent = value ? '已连接' : '未连接';
   $('settings-status').textContent = value ? '核心服务已连接' : '连接本机核心';
   $('connect-button').textContent = value ? '重新连接' : '启动并连接';
+}
+function lastPathPart(value) {
+  const clean = String(value || '').replace(/[\\/]+$/, '');
+  return clean.split(/[\\/]/).pop() || clean || '选择项目';
+}
+function threadName(id = state.threadId) { return id ? state.threadNames[id] || state.thread?.name || state.thread?.preview || '未命名会话' : state.pendingThreadName || '新会话'; }
+function syncHeaderLabels() {
+  if (state.status?.workspace) $('workspace-label').textContent = lastPathPart(state.status.workspace);
+  $('thread-name-button').textContent = threadName();
+  $('thread-name-button').title = threadName();
 }
 function requireCore() {
   if (!state.connected) { showView('settings'); toast('请先启动并连接本机核心'); return false; }
@@ -101,7 +111,7 @@ async function updateStatus() {
     if (state.status) { state.thread = null; busy(false); }
   }
   state.status = status; setConnected(true);
-  $('workspace-label').textContent = status.workspace.replace(status.home, '~');
+  syncHeaderLabels();
   $('core-version').textContent = status.core ? 'Codex ' + status.core.version + ' · ' + status.arch : '核心尚未安装';
   $('dependency-status').textContent = (status.core ? '✓ Codex 可用' : '○ 请安装 Codex') + '  ·  ' + (status.gitInstalled ? '✓ Git 可用' : '○ Git 未安装，可在下方安装');
   const repository=status.packages?.repository;
@@ -139,6 +149,7 @@ async function connect(start = true) {
     if (!state.eventsRunning) eventLoop();
     if (state.terminalId) pollTerminal(state.terminalId);
     showNextApproval();
+    if (start && Native.deviceInfo && !saved('onboardingComplete', false)) showOnboarding(0);
     if (start) toast('已连接本机核心');
   } catch (error) { setConnected(false); if (start) report(error); }
   finally { state.connecting = false; $('connect-button').disabled = false; }
@@ -200,11 +211,10 @@ function setChatDisplay(mode) {
   state.chatDisplay = mode === 'raw' ? 'raw' : 'organized';
   store('chatDisplay', state.chatDisplay);
   document.body.classList.toggle('chat-raw', state.chatDisplay === 'raw');
-  document.querySelectorAll('.chat-mode-button').forEach(button => {
-    const active = button.dataset.chatMode === state.chatDisplay;
-    button.classList.toggle('active', active);
-    button.setAttribute('aria-pressed', String(active));
-  });
+  const button = $('chat-display-toggle');
+  button.textContent = state.chatDisplay === 'raw' ? '整理视图' : '原始记录';
+  button.setAttribute('aria-pressed', String(state.chatDisplay === 'raw'));
+  button.setAttribute('aria-label', state.chatDisplay === 'raw' ? '切换到整理视图' : '切换到原始记录');
   for (const turn of turnViews.values()) updateProcess(turn);
 }
 function turnView(id = null) {
@@ -574,7 +584,8 @@ function syncRunningHistory() {
 async function newThread() {
   if (!closeModal()) return;
   state.viewRevision++;
-  state.thread = null; state.threadId = null; store('activeThread', null);
+  state.thread = null; state.threadId = null; state.pendingThreadName = ''; store('activeThread', null);
+  syncHeaderLabels();
   state.pendingUser = null; clearMessages(); busy(false); drawer(false); showView('chat');
 }
 async function sendPrompt() {
@@ -605,7 +616,11 @@ async function sendPrompt() {
       if (p.model) params.model = p.model;
       const result = await rpc('thread/start', params);
       thread = result.thread; threadId = thread.id;
-      if (revision === state.viewRevision) { state.thread = thread; state.threadId = threadId; store('activeThread', threadId); }
+      if (revision === state.viewRevision) {
+        state.thread = thread; state.threadId = threadId; store('activeThread', threadId);
+        if (state.pendingThreadName) { state.threadNames[threadId] = state.pendingThreadName; store('threadNames', state.threadNames); }
+        syncHeaderLabels();
+      }
     }
     const params = { threadId, input, cwd: state.status.workspace, approvalPolicy: p.approval };
     if (p.model) params.model = p.model;
@@ -636,6 +651,7 @@ async function openThread(id) {
   if (revision !== state.viewRevision) return;
   const thread = result.thread;
   state.thread = thread; state.threadId = thread.id; store('activeThread', thread.id);
+  syncHeaderLabels();
   clearMessages();
   if (thread.cwd && state.status?.workspace !== thread.cwd) {
     await api('/workspace', { path: thread.cwd }); await updateStatus();
@@ -669,7 +685,7 @@ async function loadHistory(more = false) {
   for (const thread of result.data || []) {
     const row = document.createElement('div'); row.className = 'history-item'; row.dataset.threadId = thread.id;
     const button = document.createElement('button');
-    const title = document.createElement('strong'); title.textContent = thread.name || thread.preview || '未命名会话';
+    const title = document.createElement('strong'); title.textContent = state.threadNames[thread.id] || thread.name || thread.preview || '未命名会话';
     const info = document.createElement('small');
     const when = thread.updatedAt ? new Date(thread.updatedAt * 1000).toLocaleString('zh-CN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
     info.textContent = when + ' · ' + (thread.cwd?.split('/').pop() || '项目');
@@ -740,7 +756,7 @@ function mergeExportText(parts) {
 }
 function threadMenu(thread) {
   modal('会话操作', '<p>' + esc(thread.name || thread.preview || thread.id) + '</p>', [
-    { label: '在终端继续', run: async () => { closeModal(true); drawer(false); await startTerminal(['resume', thread.id]); } },
+    { label: '重命名会话', run: async () => { closeModal(true); renameThread(thread.id); } },
     { label: '分支会话', run: async () => { const r = await rpc('thread/fork', { threadId: thread.id }); closeModal(true); await openThread(r.thread.id); } },
     { label: state.archived ? '取消归档' : '归档', run: async () => {
       await rpc(state.archived ? 'thread/unarchive' : 'thread/archive', { threadId: thread.id });
@@ -748,6 +764,16 @@ function threadMenu(thread) {
       closeModal(true); await loadHistory();
     } }
   ]);
+}
+function renameThread(id = state.threadId) {
+  if (!id && !state.thread) {
+    const body = document.createElement('div'); body.innerHTML = '<p>名称会在创建会话后保存。</p><input id="thread-name-input" maxlength="80" placeholder="例如：修复登录问题">';
+    modal('命名新会话', body, [{ label: '保存', style: 'accent-button', run: () => { const name = $('thread-name-input').value.trim(); if (!name) throw new Error('请输入会话名称'); state.pendingThreadName = name; syncHeaderLabels(); closeModal(true); } }]);
+    return;
+  }
+  const body = document.createElement('div'); body.innerHTML = '<label>会话名称<input id="thread-name-input" maxlength="80" placeholder="输入会话名称"></label>';
+  modal('重命名会话', body, [{ label: '保存', style: 'accent-button', run: () => { const name = $('thread-name-input').value.trim(); if (!name) throw new Error('请输入会话名称'); state.threadNames[id] = name; store('threadNames', state.threadNames); if (state.threadId === id) syncHeaderLabels(); closeModal(true); loadHistory().catch(report); } }]);
+  $('thread-name-input').value = threadName(id);
 }
 
 async function eventLoop() {
@@ -992,21 +1018,6 @@ async function startTerminal(args = [], mode = 'codex', command = '') {
   addTerminal(result.id, mode === 'shell' ? 'Shell' : args[0] || 'Codex'); selectTerminal(result.id);
   setTimeout(() => { fitTerminal(); state.terminals.get(result.id)?.terminal.focus(); }, 350);
 }
-function parseArgs(text) {
-  const args = []; let token = '', quote = null, escaped = false, started = false;
-  for (const ch of text) {
-    if (escaped) { token += ch; escaped = false; started = true; }
-    else if (ch === '\\' && quote !== "'") { escaped = true; started = true; }
-    else if (quote) { if (ch === quote) quote = null; else token += ch; }
-    else if (ch === '"' || ch === "'") { quote = ch; started = true; }
-    else if (/\s/.test(ch)) { if (started) { args.push(token); token = ''; started = false; } }
-    else { token += ch; started = true; }
-  }
-  if (quote || escaped) throw new Error('参数中的引号或转义符没有闭合');
-  if (started) args.push(token);
-  return args;
-}
-
 async function loadFiles(directory = '') {
   const result = await api('/files?path=' + encodeURIComponent(directory || '.'));
   state.filesPath = result.path;
@@ -1152,7 +1163,7 @@ async function fileLocations() {
     { label: '添加目录', style: 'accent-button', run: () => openDirectoryBrowser('access') }
   ]);
 }
-async function openDirectoryBrowser(mode = 'access', location = state.status?.workspace || state.status?.home) {
+async function openDirectoryBrowser(mode = 'access', location = state.status?.workspace || state.status?.home, after = null) {
   if (!requireCore()) return;
   if (state.sending) throw new Error('请先停止当前任务，再修改目录权限');
   const result = await api('/directories?path=' + encodeURIComponent(location || '~'));
@@ -1163,16 +1174,16 @@ async function openDirectoryBrowser(mode = 'access', location = state.status?.wo
     (mode === 'access' ? '<label class="directory-writable"><input id="directory-write" type="checkbox">同时允许 Codex 写入此目录</label>' : '');
   if (!modal(mode === 'workspace' ? '选择项目目录' : '添加可访问目录', body, [{ label: mode === 'workspace' ? '作为当前项目' : '授权此目录', style: 'accent-button', run: async () => {
     if (mode === 'workspace') {
-      await api('/workspace', { path: result.path }); state.access = null; state.filesPath = ''; await updateStatus(); closeModal(true); await newThread(); toast('已切换项目');
+      await api('/workspace', { path: result.path }); state.access = null; state.filesPath = ''; await updateStatus(); closeModal(true); await newThread(); toast('已切换项目'); if (after) after();
     } else {
       await api('/access/add', { path: result.path, writable: $('directory-write').checked }); state.thread = null; await loadAccess();
-      closeModal(true); state.filesPath = result.path; showView('files'); toast('已授权目录。Codex 可读取其中的文件。');
+      closeModal(true); state.filesPath = result.path; showView('files'); toast('已授权目录。Codex 可读取其中的文件。'); if (after) after();
     }
   } }])) return;
   $('directory-path').value = result.path;
-  $('directory-go').onclick = () => openDirectoryBrowser(mode, $('directory-path').value.trim()).catch(report);
-  $('directory-home').onclick = () => openDirectoryBrowser(mode, state.status.home).catch(report);
-  $('directory-shared').onclick = () => openDirectoryBrowser(mode, '/storage/emulated/0').catch(report);
+   $('directory-go').onclick = () => openDirectoryBrowser(mode, $('directory-path').value.trim(), after).catch(report);
+   $('directory-home').onclick = () => openDirectoryBrowser(mode, state.status.home, after).catch(report);
+   $('directory-shared').onclick = () => openDirectoryBrowser(mode, '/storage/emulated/0', after).catch(report);
   const add = (name, filename) => {
     const button = document.createElement('button'); button.innerHTML = '<svg><use href="#i-folder"/></svg>';
     const label = document.createElement('span'); label.textContent = name; button.append(label); button.onclick = () => openDirectoryBrowser(mode, filename).catch(report); $('directory-list').append(button);
@@ -1203,8 +1214,8 @@ function syncPresentation(value){
    $('notification-hint').textContent=settings.notificationsEnabled===false?'系统通知未开启，提示音将不可用；请在下方开启通知权限。':'提示音遵循系统音量、通知渠道、静音与勿扰设置。';
    let nativeHint='当前系统未检测到原生胶囊接口，任务仍使用普通系统通知。';
    if(settings.nativeCapsuleSupported){
-     const platform=settings.nativeCapsulePlatform==='xiaomi'?'已检测到澎湃焦点通知协议 '+settings.nativeFocusProtocol+'。':'已接入 Android 原生实时通知。';
-     nativeHint=platform+(settings.nativeCapsulePermission==='granted'?'系统权限已允许，可请求系统绘制胶囊；实际展示由系统决定。':settings.nativeCapsulePermission==='denied'?'系统权限尚未允许本应用使用原生胶囊，请检查下方设置。澎湃系统还可能需要厂商为应用开通焦点通知权限。':settings.nativeCapsulePermission==='unknown'?'尚未确认本应用的系统权限；请在下方系统设置中查看。':'是否显示胶囊由系统权限、通知设置和手机厂商决定。');
+      const platform=settings.nativeCapsulePlatform==='xiaomi'?'已检测到设备支持的原生任务通知协议。':'已接入 Android 原生实时通知。';
+      nativeHint=platform+(settings.nativeCapsulePermission==='granted'?'系统权限已允许，实际展示由系统通知设置和设备策略决定。':settings.nativeCapsulePermission==='denied'?'系统权限尚未允许本应用使用原生任务通知，请检查下方系统设置。':settings.nativeCapsulePermission==='unknown'?'尚未确认本应用的系统权限；请在下方系统设置中查看。':'是否显示原生任务通知由系统权限、通知设置和设备策略决定。');
    }
    if(settings.notificationsEnabled===false)nativeHint='系统通知未开启，暂不能显示原生胶囊；请先打开本应用通知权限。';
    else if(settings.nativeCapsuleChannelEnabled===false)nativeHint='「任务实时进度」通知渠道已关闭或最小化，请在系统通知设置中调整后再使用原生胶囊。';
@@ -1287,7 +1298,7 @@ async function activateProvider(id) {
   const result = await api('/providers/activate', { id, revision: state.providerState.revision });
   await loadProviders(result, true); toast(id ? '已切换接口，新会话将使用此接口' : '已切换到 Codex 原有配置');
 }
-async function providerForm(profile = null) {
+async function providerForm(profile = null, after = null) {
   if (!requireCore()) return;
   if (!state.providerState) await loadProviders();
   const revision = state.providerState.revision;
@@ -1319,6 +1330,7 @@ async function providerForm(profile = null) {
     $('provider-key').value = ''; state.editorDirty = false; closeModal(true);
     const activeChanged = activate || result.activeId !== previousActiveId || profile?.id === previousActiveId;
     await loadProviders(result, activeChanged);
+    if (after) after();
     toast(activate ? '接口已保存并启用，可以开始新会话' : '接口已保存，未启用；需要时可在列表中手动点击「使用」');
   };
   if (!modal(profile ? '编辑模型接口' : '添加模型接口', form, [
@@ -1389,6 +1401,42 @@ async function editConfig() {
   ])) return;
   editor.oninput = () => { state.editorDirty = true; };
 }
+function finishOnboarding() {
+  store('onboardingComplete', true); closeModal(true); toast('首次设置完成，可以开始使用');
+}
+function showOnboarding(step = 0) {
+  if (!state.connected) return;
+  if (step === 0) {
+    modal('欢迎使用 Codex-mobile', '<p>首次使用需要完成三项设置：</p><ol><li>确认项目和文件目录权限</li><li>填写模型服务地址、Key 和模型名</li><li>开始第一个会话</li></ol><p class="fine-print">这些设置以后都可以在「设置」中修改。</p>', [
+      { label: '开始设置', style: 'accent-button', run: () => { closeModal(true); showOnboarding(1); } }
+    ]);
+    return;
+  }
+  if (step === 1) {
+    let storage = {};
+    try { storage = JSON.parse(Native.deviceInfo?.() || '{}'); } catch { /* older host */ }
+    const permissionHint = storage.storage ? '<p class="fine-print">✓ App 文件访问权限已授权。</p>' : '<p class="fine-print">请先授权 App 访问手机文件。Android 会打开系统设置，授权后返回本向导，再继续选择目录。</p>';
+    modal('授权 App 文件访问', '<p>为了让 Codex 读取手机中的项目文件，需要先允许本 App 访问设备文件。</p>' + permissionHint, [
+      { label: '授权 App 文件权限', style: 'accent-button', run: () => { Native.storagePermissions(); } },
+      { label: '已授权，继续', run: () => { closeModal(true); showOnboarding(2); } },
+      { label: '暂时跳过', run: () => { closeModal(true); showOnboarding(2); } }
+    ]);
+    return;
+  }
+  if (step === 2) {
+    modal('设置项目与目录权限', '<p>当前项目：<strong>' + esc(lastPathPart(state.status.workspace)) + '</strong></p><p>选择项目目录后，Codex 才能读取其中的文件。建议选择你的项目目录，并允许写入。</p>', [
+      { label: '选择项目目录', run: () => { closeModal(true); openDirectoryBrowser('workspace', state.status.workspace, () => showOnboarding(3)).catch(report); } },
+      { label: '授权其他目录', style: 'accent-button', run: () => { closeModal(true); openDirectoryBrowser('access', state.status.workspace, () => showOnboarding(3)).catch(report); } },
+      { label: '暂时跳过', run: () => { closeModal(true); showOnboarding(3); } }
+    ]);
+    return;
+  }
+  if (!state.status?.providerManagement) { finishOnboarding(); return; }
+    modal('设置模型地址、Key 和模型名', '<p>请在下一步一次填写以下三项：</p><ul><li>模型 API 地址，例如 <code>https://api.example.com/v1</code></li><li>API Key</li><li>模型名，例如 <code>gpt-4o</code></li></ul><p class="fine-print">保存后会立即作为新会话的当前模型接口。也可以先跳过，稍后在设置中添加。</p>', [
+    { label: '填写模型接口', style: 'accent-button', run: () => { closeModal(true); providerForm(null, finishOnboarding).catch(report); } },
+    { label: '暂时跳过', run: finishOnboarding }
+  ]);
+}
 function setupGuide() {
   modal('独立运行环境', '<p>Codex、Node.js/npm、Bash、Git、ripgrep、Python 和常用文件工具已随 APK 提供，无需安装 Termux。</p><p>现已内置官方 Termux 基础软件包环境。缺少依赖时，Codex 可直接运行 pkg install -y 包名；也可在下方安装、搜索和更新软件包。包数据库与安装目录跨会话和 App 更新保留。</p><p>首次启动会解压内置数据，建议保留至少 2 GB 空间；编译器和大型依赖需要更多空间。点击「启动并连接」，然后在「模型接口」中添加服务地址、Key 和模型。</p><p>项目、账号和会话保存在本 App 私有目录。旧 Termux 中的内容不会自动导入；可通过系统文件选择器上传项目文件。</p><p>访问手机共享目录时，请授予本 App 文件访问权限。其他 App 私有目录和需要 root/外部 Android 插件的功能仍受系统限制。Codex 核心随完整 APK 更新。</p>', [
     { label: '文件访问权限', run: () => Native.storagePermissions() }, { label: '启动并连接', style: 'accent-button', run: async () => { closeModal(); await connect(); } }
@@ -1402,36 +1450,6 @@ function packageCommand(action) {
   if(names.some(name=>! /^[a-z0-9][a-z0-9+.-]*$/.test(name)))throw new Error('软件包名称只支持小写字母、数字及 + . -');
   return startTerminal([], 'shell', 'pkg '+action+(action==='install'?' -y':'')+' '+names.join(' '));
 }
-const toolDefinitions = [
-  ['⌘', '原版交互模式', '全部斜杠命令与工具', []],
-  ['↻', '恢复会话', '选择并继续历史任务', ['resume']],
-  ['⑂', '分支会话', '从现有对话继续探索', ['fork']],
-  ['⌕', '代码审查', '检查当前工作区变更', ['review']],
-  ['⌁', 'MCP 服务', '管理、添加外部工具', ['mcp', '--help']],
-  ['◇', '插件管理', '安装和管理 Codex 插件', ['plugin', '--help']],
-  ['☁', '云端任务', '浏览与应用 Cloud 任务', ['cloud']],
-  ['⇣', '应用变更', '应用核心生成的最新差异', ['apply', '--help']],
-  ['▷', '非交互执行', '自动化任务与 JSON 输出', ['exec', '--help']],
-  ['✧', '功能开关', '查看可用的实验功能', ['features', 'list']],
-  ['⊞', '沙盒', '查看当前平台沙盒选项', ['sandbox', '--help']],
-  ['♥', '环境诊断', '检查核心安装与运行状态', ['doctor']],
-  ['⇄', '远程控制', '管理远程 app-server', ['remote-control', '--help']],
-  ['⌂', 'App Server', '应用协议与后台服务', ['app-server', '--help']],
-  ['⋈', 'MCP Server', '以 MCP 服务模式运行核心', ['mcp-server', '--help']],
-  ['▤', '会话归档', '归档、恢复或删除会话', ['archive', '--help']],
-  ['⚒', '调试工具', '核心提供的调试选项', ['debug', '--help']],
-  ['…', '命令补全', '生成 Shell 自动补全', ['completion', '--help']],
-  ['▣', '执行服务', '独立 exec-server 功能', ['exec-server', '--help']],
-  ['?', '全部命令', '已安装版本的完整帮助', ['--help']]
-];
-function initializeTools() {
-  for (const [icon, name, description, args] of toolDefinitions) {
-    const button = document.createElement('button'); button.className = 'tool-card';
-    button.innerHTML = '<span class="tool-icon">' + esc(icon) + '</span><strong>' + esc(name) + '</strong><small>' + esc(description) + '</small>';
-    button.onclick = () => startTerminal(args).catch(report); $('tool-grid').append(button);
-  }
-}
-
 document.querySelectorAll('.bottom-nav button').forEach(button => button.onclick = () => showView(button.dataset.view));
 document.querySelectorAll('#quick-prompts button').forEach(button => button.onclick = () => { $('prompt').value = button.dataset.prompt; $('prompt').dispatchEvent(new Event('input')); $('prompt').focus(); });
 document.querySelectorAll('.extra-keys button').forEach(button => button.onclick = () => {
@@ -1451,12 +1469,13 @@ $('messages-progress').addEventListener('input', () => {
   box.scrollTop = Math.max(0, box.scrollHeight - box.clientHeight) * Number($('messages-progress').value) / 1000;
 });
 on('messages-top', () => scrollEdge($('messages'), 'top')); on('messages-bottom', () => scrollEdge($('messages'), 'bottom'));
-document.querySelectorAll('.chat-mode-button').forEach(button => button.onclick = () => setChatDisplay(button.dataset.chatMode));
+on('chat-display-toggle', () => setChatDisplay(state.chatDisplay === 'raw' ? 'organized' : 'raw'));
 on('export-thread-button', exportThread);
 $('prompt').addEventListener('input', () => { $('prompt').style.height = 'auto'; $('prompt').style.height = Math.min($('prompt').scrollHeight, 150) + 'px'; });
 $('prompt').addEventListener('keydown', event => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); sendPrompt().catch(report); } });
 on('send-button', sendPrompt);
 on('new-thread-button', newThread); on('drawer-new', newThread);
+on('thread-name-button', () => renameThread());
 on('history-button', () => loadHistory()); on('history-close', () => drawer(false)); on('drawer-shade', () => drawer(false));
 on('history-more', () => loadHistory(true));
 on('history-active', () => { state.archived = false; $('history-active').classList.add('active'); $('history-archived').classList.remove('active'); return loadHistory(); });
@@ -1511,7 +1530,6 @@ on('package-list',()=>startTerminal([], 'shell', 'pkg list-installed'));
 on('package-sources',()=>startTerminal([], 'shell', 'termux-change-repo'));
 on('storage-access', () => Native.storagePermissions());
 on('doctor-button', () => startTerminal(['doctor']));
-on('custom-run', () => startTerminal(parseArgs($('custom-args').value))); on('all-help', () => startTerminal(['--help']));
 on('modal-close', () => closeModal());
 on('licenses-button', () => modal('开源许可与说明', '<p>本 App 是社区集成应用，内置 Codex Android 中文构建，与 OpenAI 及原项目作者无隶属关系。</p><p>核心：OpenAI Codex / DioNanos codex-termux / @sgwany 中文构建，Apache-2.0。终端：xterm.js 5.5.0 与 addon-fit 0.10.0，MIT。</p><p>同时捆绑 Node.js/npm、Python、Git、Bash、GNU 工具及其依赖，各自许可随运行时保存在 $PREFIX/licenses。完整组件及来源见源码包中的第三方声明。</p><p>在线功能需要相应服务的账号、网络与模型支持。实验功能和 Android 平台限制同样适用。</p>', [{ label: '查看核心项目', run: () => Native.openUrl('https://github.com/DioNanos/codex-termux') }]));
 window.handleBack = () => {
@@ -1527,5 +1545,5 @@ function resizeViewport() {
 }
 window.visualViewport?.addEventListener('resize', resizeViewport); window.addEventListener('resize', resizeViewport);
 document.addEventListener('visibilitychange', () => { if(!document.hidden)syncPresentation();if (!document.hidden && state.connected) { updateStatus().then(showNextApproval).catch(() => setConnected(false)); fitTerminal(); } });
-initializeTools(); setChatDisplay(state.chatDisplay); syncPreferences(); syncPresentation(); resizeViewport(); renderTerminalTabs();
+setChatDisplay(state.chatDisplay); syncPreferences(); syncPresentation(); resizeViewport(); renderTerminalTabs();
 connect();

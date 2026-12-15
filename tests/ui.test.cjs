@@ -68,13 +68,17 @@ async function app(t, handler = () => undefined) {
   return { w, requests, exports, click: async id => { w.document.getElementById(id).click(); await wait(15); } };
 }
 
-test('mobile navigation, connection status and feature entry points are wired', async t => {
+test('mobile navigation, connection status and single chat display switch are wired', async t => {
   const { w } = await app(t);
   assert.equal(w.document.getElementById('connection-label').textContent, '已连接');
-  assert.equal(w.document.getElementById('workspace-label').textContent, '~/project');
-  assert.equal(w.document.querySelectorAll('.tool-card').length, 20);
-  w.document.querySelector('[data-view="tools"]').click();
-  assert.ok(w.document.getElementById('view-tools').classList.contains('active'));
+  assert.equal(w.document.getElementById('workspace-label').textContent, 'project');
+  assert.equal(w.document.querySelectorAll('.bottom-nav button').length, 4);
+  assert.equal(w.document.querySelector('[data-view="tools"]'), null);
+  const display = w.document.getElementById('chat-display-toggle');
+  assert.ok(display); display.click(); await wait(15);
+  assert.equal(display.textContent, '整理视图');
+  assert.equal(display.getAttribute('aria-pressed'), 'true');
+  display.click(); await wait(15); assert.equal(display.textContent, '原始记录');
   w.document.querySelector('#quick-prompts button').click();
   assert.match(w.document.getElementById('prompt').value, /查看当前项目/);
 });
@@ -219,13 +223,13 @@ test('saving an unused provider leaves the active chat and its provider selectio
   assert.equal(w.document.querySelector('#provider-list .provider-row.selected strong')?.textContent, '当前接口');
 });
 
-test('HyperOS native permission status is shown separately from the self-drawn fallback',async t=>{
+test('native task notification permission status is shown separately from the self-drawn fallback',async t=>{
   const{w,click}=await app(t);let opened=0;
   const settings={nativeCapsule:true,nativeCapsuleSupported:true,nativeCapsulePlatform:'xiaomi',nativeFocusProtocol:3,nativeCapsulePermission:'denied',overlayEnabled:true,overlayPermission:true,notificationsEnabled:true};
   w.Native.presentationSettings=()=>JSON.stringify(settings);w.Native.nativeNotificationSettings=()=>{opened++;};
   w.document.querySelector('[data-view="settings"]').click();
   const hint=w.document.getElementById('native-capsule-hint'),overlay=w.document.getElementById('overlay-permission');
-  assert.match(hint.textContent,/澎湃焦点通知协议 3/);assert.match(hint.textContent,/尚未允许.*厂商/s);assert.match(overlay.textContent,/自绘备用/);
+  assert.match(hint.textContent,/原生任务通知协议/);assert.match(hint.textContent,/尚未允许/);assert.match(overlay.textContent,/自绘备用/);
   assert.match(w.document.querySelector('#overlay-enabled').closest('label').textContent,/自绘/);
   await click('native-capsule-settings');assert.equal(opened,1);
   settings.nativeCapsulePermission='granted';await w.nativeEvent('presentation',settings);
@@ -332,10 +336,9 @@ test('full session export has one Codex block per turn and folds repeated respon
   assert.match(exports[0].content, /测试输出/);
 });
 
-test('chat display mode toggles between organized details and chronological raw output without losing events', async t => {
+test('single chat display switch toggles organized details and chronological raw output without losing events', async t => {
   const { w, click } = await app(t);
-  assert.equal(w.document.querySelector('[data-chat-mode="organized"]').textContent, '整理视图');
-  assert.equal(w.document.querySelector('[data-chat-mode="raw"]').textContent, '原始记录');
+  assert.equal(w.document.getElementById('chat-display-toggle').textContent, '原始记录');
   w.__testHandleEvent({ method: 'turn/started', params: { turn: { id: 'raw-turn' } } });
   w.__testHandleEvent({ method: 'item/completed', params: { turnId: 'raw-turn', item: { id: 'raw-user', type: 'userMessage', content: [{ type: 'text', text: '为什么刚才的问题不见了？' }] } } });
   w.__testHandleEvent({ method: 'item/completed', params: { turnId: 'raw-turn', item: { id: 'raw-note', type: 'agentMessage', phase: 'commentary', text: '中途进度说明' } } });
@@ -344,7 +347,7 @@ test('chat display mode toggles between organized details and chronological raw 
   const turn = w.document.querySelector('.conversation-turn');
   assert.equal(turn.querySelector('.execution-group').hidden, false);
   assert.equal(turn.querySelector('.execution-group').open, true);
-  w.document.querySelector('[data-chat-mode="raw"]').click(); await wait(15);
+  await click('chat-display-toggle');
   assert.equal(w.document.body.classList.contains('chat-raw'), true);
   assert.equal(w.document.getElementById('chat-scrollbar').classList.contains('visible'), false);
   const scrollbar = w.document.getElementById('chat-scrollbar');
@@ -362,7 +365,7 @@ test('chat display mode toggles between organized details and chronological raw 
   assert.equal(turn.querySelector('#message-raw-command .tool-content').textContent, '测试输出');
   assert.equal(turn.querySelector('#message-raw-answer .message-content').textContent, '**最终回复**');
   assert.match(turn.querySelector('.raw-turn-output').textContent, /为什么刚才的问题不见了？/);
-  w.document.querySelector('[data-chat-mode="organized"]').click(); await wait(15);
+  await click('chat-display-toggle');
   assert.equal(w.document.body.classList.contains('chat-raw'), false);
   assert.equal(turn.querySelector('.raw-turn-output').hidden, true);
   assert.equal(turn.querySelector('.execution-group').hidden, false);
@@ -394,14 +397,13 @@ test('file editor sends conflict hashes and keeps edits after save failure', asy
   assert.match(w.document.getElementById('toast').textContent, /已保存/);
 });
 
-test('terminal tool actions forward exact arguments without shell interpolation', async t => {
+test('history session actions do not implicitly jump to the terminal', async t => {
   const { w, requests, click } = await app(t);
-  w.document.getElementById('custom-args').value = 'exec "hello world; $(touch nope)"';
-  await click('custom-run');
-  const request = requests.find(r => r.route === '/terminal/start');
-  assert.deepEqual(request.body.args, ['exec', 'hello world; $(touch nope)']);
-  assert.equal(request.body.mode, 'codex');
-  assert.ok(w.document.getElementById('view-terminal').classList.contains('active'));
+  await click('history-button');
+  w.document.querySelector('.history-menu').click();
+  assert.doesNotMatch(w.document.getElementById('modal-body').textContent, /在终端继续/);
+  assert.ok(requests.every(request => request.route !== '/terminal/start'));
+  assert.ok(w.document.getElementById('view-chat').classList.contains('active'));
 });
 
 test('API key login goes to the core and is not persisted in WebView storage', async t => {
