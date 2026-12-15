@@ -4,6 +4,7 @@ const esc = text => String(text ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;',
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const saved = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
 const store = (key, value) => localStorage.setItem(key, JSON.stringify(value));
+const isInternalDirectoryNote = text => typeof text === 'string' && text.startsWith('本次任务可使用以下用户添加的本地目录。');
 const state = { view: 'chat', connected: false, connecting: false, status: null, thread: null,
   threadId: saved('activeThread', null), threadNames: saved('threadNames', {}), pendingThreadName: '', turnId: null, sending: false, cursor: 0, eventsRunning: false,
   chatDisplay: saved('chatDisplay', 'organized'),
@@ -542,6 +543,7 @@ function renderItem(item, turnId = null, completed = null) {
   if (item.type === 'userMessage') {
     const text = (item.content || []).map(c => {
       if (c.type === 'text') {
+        if (isInternalDirectoryNote(c.text)) return '';
         if (c.text.startsWith('用户提供了以下本地文件。')) return c.text.split('\n').slice(1).map(line => { try { return '[文件] ' + JSON.parse(line).name; } catch { return ''; } }).join('\n');
         return c.text;
       }
@@ -732,10 +734,10 @@ async function exportThreadFormat(format) {
         continue;
       }
       if (format === 'qa') {
-        if (item.type === 'userMessage') lines.push('## 用户', '', (item.content || []).map(part => part.text || (part.type === 'image' || part.type === 'localImage' ? '[图片]' : '')).filter(Boolean).join('\n'), '');
+        if (item.type === 'userMessage') lines.push('## 用户', '', (item.content || []).map(part => isInternalDirectoryNote(part.text) ? '' : part.text || (part.type === 'image' || part.type === 'localImage' ? '[图片]' : '')).filter(Boolean).join('\n'), '');
         continue;
       }
-      if (item.type === 'userMessage') lines.push('### 用户', '', (item.content || []).map(part => part.text || (part.type === 'image' || part.type === 'localImage' ? '[图片]' : '')).filter(Boolean).join('\n'), '');
+      if (item.type === 'userMessage') lines.push('### 用户', '', (item.content || []).map(part => isInternalDirectoryNote(part.text) ? '' : part.text || (part.type === 'image' || part.type === 'localImage' ? '[图片]' : '')).filter(Boolean).join('\n'), '');
       else if (item.type === 'commandExecution') lines.push('### 执行：' + (item.command || ''), '', '```text', item.aggregatedOutput || '', '```', '');
       else lines.push('### ' + (item.type || '记录'), '', JSON.stringify(item, null, 2), '');
     }

@@ -294,6 +294,22 @@ test('history resumes persisted content and model selection updates preferences'
   assert.ok(requests.some(r => r.body.method === 'thread/resume'));
 });
 
+test('internal read-only directory instructions stay hidden from resumed chat and exported records', async t => {
+  const internal = '本次任务可使用以下用户添加的本地目录。读取其中的文件需要使用文件工具。\n{"path":"/storage/emulated/0/Download","access":"read-only"}';
+  const transcript = { id: 'thread-1', cwd: '/home/test/project', turns: [{ id: 'turn-1', status: 'completed', items: [
+    { id: 'user-q', type: 'userMessage', content: [{ type: 'text', text: '请分析下载目录里的文件' }, { type: 'text', text: internal }] },
+    { id: 'answer', type: 'agentMessage', phase: 'final_answer', text: '我会用只读方式分析该目录。' }
+  ] }] };
+  const { w, exports, click } = await app(t, (route, body) => route === '/rpc' && body.method === 'thread/resume' ? { thread: transcript } : undefined);
+  await click('history-button'); w.document.querySelector('.history-item>button').click(); await wait(15);
+  assert.match(w.document.getElementById('messages').textContent, /请分析下载目录里的文件/);
+  assert.doesNotMatch(w.document.getElementById('messages').textContent, /本次任务可使用以下用户添加的本地目录/);
+  await click('export-thread-button');
+  [...w.document.querySelectorAll('#modal-actions button')].find(button => button.textContent === '完整记录').click(); await wait(20);
+  assert.equal(exports.length, 1);
+  assert.doesNotMatch(exports[0].content, /本次任务可使用以下用户添加的本地目录/);
+});
+
 test('chat navigation uses a vertical conversation scrubber and exports the selected full history', async t => {
   const transcript = { id: 'thread-1', cwd: '/home/test/project', turns: [{ id: 'turn-1', status: 'completed', items: [
     { id: 'user-q', type: 'userMessage', content: [{ type: 'text', text: '用户问题' }] },
