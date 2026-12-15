@@ -1181,9 +1181,11 @@ async function openDirectoryBrowser(mode = 'access', location = state.status?.wo
   body.innerHTML = '<div class="directory-path-row"><input id="directory-path" aria-label="目录绝对路径" spellcheck="false"><button id="directory-go" class="outline-button">前往</button></div>' +
     '<div class="directory-shortcuts"><button id="directory-home">App 主目录</button><button id="directory-shared">手机存储</button></div>' +
     '<p class="fine-print">只会显示本 App 可访问的目录。共享存储不可读时，请先在设置中授予文件访问权限。</p><div id="directory-list" class="directory-list"></div>' +
-    (mode === 'access' ? '<label class="directory-writable"><input id="directory-write" type="checkbox">同时允许 Codex 写入此目录</label>' : '');
+    (mode === 'workspace' ? '<label class="directory-writable"><input id="directory-write" type="checkbox" checked>允许 App 访问并写入项目文件</label><p class="fine-print">默认开启，方便 Codex 在项目中创建和修改文件；之后可在 Android 系统设置中更改 App 文件访问权限。</p>' : '<label class="directory-writable"><input id="directory-write" type="checkbox">同时允许 Codex 写入此目录</label>');
   if (!modal(mode === 'workspace' ? '选择项目目录' : '添加可访问目录', body, [{ label: mode === 'workspace' ? '作为当前项目' : '授权此目录', style: 'accent-button', run: async () => {
     if (mode === 'workspace') {
+      const device = (() => { try { return JSON.parse(Native.deviceInfo?.() || '{}'); } catch { return {}; } })();
+      if ($('directory-write').checked && device.storage === false) throw new Error('尚未授予 App 文件访问权限。请先打开设置中的「App 文件访问权限」，授权后再选择项目目录。');
       await api('/workspace', { path: result.path }); state.access = null; state.filesPath = ''; await updateStatus(); closeModal(true); await newThread(); toast('已切换项目'); if (after) after();
     } else {
       await api('/access/add', { path: result.path, writable: $('directory-write').checked }); state.thread = null; await loadAccess();

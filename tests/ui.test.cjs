@@ -64,7 +64,7 @@ async function app(t, handler = () => undefined) {
     },
     startCore() {}, copy() {}, openUrl() {}, pickImage() {}, pickFiles() {}, pickDirectory() {}, downloadFile() {}, exportText(name, content) { exports.push({ name, content }); }, storagePermissions() {}
   };
-  t.after(() => w.close()); w.eval(script + '\nwindow.__testHandleEvent = handleEvent; window.__testSetPendingThreadName = value => { state.pendingThreadName = value; };'); await wait(15);
+  t.after(() => w.close()); w.eval(script + '\nwindow.__testHandleEvent = handleEvent; window.__testSetPendingThreadName = value => { state.pendingThreadName = value; }; window.__testOpenDirectoryBrowser = openDirectoryBrowser;'); await wait(15);
   // Every production session is named before its first turn. Give protocol-focused
   // tests a short name so they can exercise the turn without repeating the UI step.
   w.document.getElementById('thread-name-button').click(); await wait(1);
@@ -597,6 +597,16 @@ test('directory browser grants the chosen canonical path with the selected write
   const grant = requests.find(r => r.route === '/access/add');
   assert.equal(grant.body.path, '/storage/emulated/0/Documents'); assert.equal(grant.body.writable, true);
   assert.match(w.document.getElementById('access-roots').textContent, /Documents/);
+});
+
+test('project directory chooser enables file writing by default and requires Android storage access', async t => {
+  const { w, requests } = await app(t, route => route.startsWith('/directories?') ? { path: '/storage/emulated/0/Project', parent: '/storage/emulated/0', directories: [] } : undefined);
+  w.Native.deviceInfo = () => JSON.stringify({ storage: false });
+  await w.__testOpenDirectoryBrowser('workspace'); await wait(10);
+  assert.equal(w.document.getElementById('directory-write').checked, true);
+  w.document.querySelector('#modal-actions button').click(); await wait(15);
+  assert.match(w.document.getElementById('toast').textContent, /尚未授予 App 文件访问权限/);
+  assert.equal(requests.some(request => request.route === '/workspace'), false);
 });
 
 test('execution streams openly until the turn finishes and then collapses once', async t => {
