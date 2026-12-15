@@ -583,16 +583,26 @@ function syncRunningHistory() {
 }
 async function newThread() {
   if (!closeModal()) return;
-  state.viewRevision++;
-  state.thread = null; state.threadId = null; state.pendingThreadName = ''; store('activeThread', null);
-  syncHeaderLabels();
-  state.pendingUser = null; clearMessages(); busy(false); drawer(false); showView('chat');
+  const body = document.createElement('div');
+  body.innerHTML = '<p>请先为新会话设置一个简短名称，方便在会话列表中查找。</p><label>会话名称<input id="new-thread-name" maxlength="80" placeholder="例如：修复登录问题" autofocus></label><p class="fine-print">建议使用 2～30 个字，不会自动使用第一句话作为标题。</p>';
+  modal('命名新会话', body, [{ label: '创建会话', style: 'accent-button', run: () => {
+    const name = $('new-thread-name').value.trim();
+    if (!name) throw new Error('请输入会话名称后再创建');
+    state.viewRevision++;
+    state.thread = null; state.threadId = null; state.pendingThreadName = name; store('activeThread', null);
+    syncHeaderLabels(); state.pendingUser = null; clearMessages(); busy(false); drawer(false); closeModal(true); showView('chat');
+  } }]);
 }
 async function sendPrompt() {
   if (!requireCore() || state.sending) return;
   if (state.uploading || state.attachmentReads) { toast('请等待文件上传完成后再发送'); return; }
   const text = $('prompt').value.trim();
   if (!text && !state.attachments.length) return;
+  if (!state.threadId && !state.pendingThreadName) {
+    renameThread();
+    toast('请先命名这个会话');
+    return;
+  }
   const input = [];
   if (text) input.push({ type: 'text', text });
   for (const attachment of state.attachments) if (attachment.kind === 'image' || !attachment.kind) input.push({ type: 'localImage', path: attachment.path });

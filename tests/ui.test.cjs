@@ -64,7 +64,12 @@ async function app(t, handler = () => undefined) {
     },
     startCore() {}, copy() {}, openUrl() {}, pickImage() {}, pickFiles() {}, pickDirectory() {}, downloadFile() {}, exportText(name, content) { exports.push({ name, content }); }, storagePermissions() {}
   };
-  t.after(() => w.close()); w.eval(script + '\nwindow.__testHandleEvent = handleEvent;'); await wait(15);
+  t.after(() => w.close()); w.eval(script + '\nwindow.__testHandleEvent = handleEvent; window.__testSetPendingThreadName = value => { state.pendingThreadName = value; };'); await wait(15);
+  // Every production session is named before its first turn. Give protocol-focused
+  // tests a short name so they can exercise the turn without repeating the UI step.
+  w.document.getElementById('thread-name-button').click(); await wait(1);
+  w.document.getElementById('thread-name-input').value = '测试会话';
+  w.document.querySelector('#modal-actions button').click(); await wait(5);
   return { w, requests, exports, click: async id => { w.document.getElementById(id).click(); await wait(15); } };
 }
 
@@ -149,6 +154,7 @@ test('capsule preferences support fixed expansion and native notifications while
 
 test('chat starts a real protocol turn and renders streaming messages safely', async t => {
   const { w, requests, click } = await app(t);
+  await click('thread-name-button'); w.document.getElementById('thread-name-input').value = '修复代码'; w.document.querySelector('#modal-actions button').click(); await wait(15);
   w.document.getElementById('prompt').value = '请帮我修复代码'; await click('send-button');
   const start = requests.find(r => r.body.method === 'thread/start');
   assert.equal(start.body.params.cwd, '/home/test/project');
@@ -165,6 +171,7 @@ test('chat starts a real protocol turn and renders streaming messages safely', a
 
 test('slash-prefixed chat text is sent as a prompt instead of opening the terminal', async t => {
   const { w, requests, click } = await app(t);
+  await click('thread-name-button'); w.document.getElementById('thread-name-input').value = '路径任务'; w.document.querySelector('#modal-actions button').click(); await wait(15);
   w.document.getElementById('prompt').value = '/storage/emulated/0/Documents/project';
   await click('send-button');
   const turn = requests.find(request => request.body.method === 'turn/start');
@@ -182,10 +189,12 @@ test('a running chat can be left running while a new independent conversation st
     if (body.method === 'turn/start') return { turn: { id: 'parallel-turn-' + nextThread, status: 'inProgress' } };
     return undefined;
   });
+  await click('thread-name-button'); w.document.getElementById('thread-name-input').value = '第一会话'; w.document.querySelector('#modal-actions button').click(); await wait(15);
   w.document.getElementById('prompt').value = '第一会话任务'; await click('send-button');
   assert.equal(requests.filter(request => request.body.method === 'turn/start').length, 1);
   assert.equal(w.document.getElementById('turn-status').classList.contains('hidden'), false);
   await click('new-thread-button');
+  w.document.getElementById('new-thread-name').value = '第二会话'; w.document.querySelector('#modal-actions button').click(); await wait(15);
   assert.equal(w.document.getElementById('turn-status').classList.contains('hidden'), true);
   w.document.getElementById('prompt').value = '第二会话任务'; await click('send-button');
   const starts = requests.filter(request => request.body.method === 'thread/start');
@@ -195,6 +204,33 @@ test('a running chat can be left running while a new independent conversation st
   assert.notEqual(turns[0].body.params.threadId, turns[1].body.params.threadId);
   assert.ok(turns.every(request => request.body.params.threadId.startsWith('parallel-thread-')));
   assert.equal(requests.some(request => request.body.method === 'turn/interrupt'), false);
+});
+
+test('new sessions require a short name before creation and retain it instead of using the first prompt', async t => {
+  const { w, requests, click } = await app(t);
+  w.__testSetPendingThreadName('');
+  await click('new-thread-button');
+  assert.equal(w.document.getElementById('modal-title').textContent, '命名新会话');
+  assert.ok(w.document.getElementById('new-thread-name'));
+  w.document.querySelector('#modal-actions button').click(); await wait(10);
+  assert.equal(requests.some(request => request.body.method === 'thread/start'), false);
+  assert.match(w.document.getElementById('toast').textContent, /请输入会话名称/);
+  w.document.getElementById('new-thread-name').value = '发布前检查';
+  w.document.querySelector('#modal-actions button').click(); await wait(10);
+  assert.equal(w.document.getElementById('thread-name-button').textContent, '发布前检查');
+  w.document.getElementById('prompt').value = '这是一条特别长的首句，不应该被当成会话名字显示';
+  await click('send-button');
+  assert.equal(w.document.getElementById('thread-name-button').textContent, '发布前检查');
+  assert.equal(w.localStorage.getItem('threadNames') !== null, true);
+});
+
+test('approval and sandbox settings explain their separate roles and common combinations', async t => {
+  const { w } = await app(t);
+  const settings = w.document.querySelector('#view-settings');
+  assert.match(settings.textContent, /审批策略：控制“执行前是否询问”/);
+  assert.match(settings.textContent, /沙盒：控制“能访问和修改的范围”/);
+  assert.match(settings.textContent, /按需审批 *项目内写入|按需审批.*项目内写入/s);
+  assert.match(settings.textContent, /不请求审批：不弹出审批请求，但不会突破沙盒限制/);
 });
 
 test('saving an unused provider leaves the active chat and its provider selection intact', async t => {
