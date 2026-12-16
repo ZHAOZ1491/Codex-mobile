@@ -5,7 +5,10 @@ SDK_JAR="${ANDROID_JAR:-/data/data/com.termux/files/home/RpfMobile/local-sdk/pla
 R8_JAR="${R8_JAR_PATH:-/data/data/com.termux/files/home/RpfMobile/r8-8.7.18.jar}"
 OUT="$ROOT/build"
 APK="$OUT/Codex-mobile-2.5.8.apk"
-KEYSTORE="$ROOT/build/debug.keystore"
+KEYSTORE="${CODEX_KEYSTORE:-$ROOT/build/debug.keystore}"
+KEYSTORE_ALIAS="${CODEX_KEYSTORE_ALIAS:-androiddebugkey}"
+KEYSTORE_PASS="${CODEX_KEYSTORE_PASS:-android}"
+KEY_PASS="${CODEX_KEY_PASS:-$KEYSTORE_PASS}"
 if [[ ! -f "$SDK_JAR" || ! -f "$R8_JAR" ]]; then
   printf '%s\n' 'Set ANDROID_JAR and R8_JAR_PATH to your Android SDK / R8 locations.' >&2
   exit 1
@@ -35,7 +38,9 @@ if [[ ! -f "$KEYSTORE" ]]; then
     -alias androiddebugkey -dname 'CN=Codex Termux Debug,O=Community,C=CN' \
     -keyalg RSA -keysize 2048 -validity 10000 >/dev/null 2>&1
 fi
-apksigner sign --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android --out "$APK.partial" "$OUT/base.apk"
+apksigner sign --ks "$KEYSTORE" --ks-key-alias "$KEYSTORE_ALIAS" \
+  --ks-pass "pass:$KEYSTORE_PASS" --key-pass "pass:$KEY_PASS" \
+  --out "$APK.partial" "$OUT/base.apk"
 apksigner verify --verbose "$APK.partial"
 mv "$APK.partial" "$APK"
 ls -lh "$APK"

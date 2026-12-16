@@ -7,8 +7,8 @@ Date: 2026-12-16
 - `npm run runtime:check` passes Node.js, Bash, Git, ripgrep, Python, Codex, shebang relocation, Git worktree and native dependency-closure checks, followed by the full 120-test suite.
 - `bash build.sh` produces `build/Codex-mobile-2.5.8.apk` with package `app.codex.termux`, versionCode 26 and versionName 2.5.8. APK ZIP integrity and Signature Scheme v2/v3 verification pass.
 - The APK is **218,625,031 bytes**, down from 221,412,796 bytes in 2.5.7. Duplicate Git binaries are content-deduplicated, and an estimated 4 MB of npm/Python documentation and Python self-test modules are removed before compression.
-- APK SHA-256: `b7520f94f99b091fec4a6d209a24ab7e5d5b3b1f49e6925210a2bb118a85aa92`.
-- Signer certificate SHA-256: `b2bd12cf1256644a1bb5982c2c321ee16c361121e9c78b0947b33255b6e5dec4`. This build uses the local debug key and cannot overwrite an installation signed by a different certificate.
+- APK SHA-256: `c24d4a4cdfdf3bb73d0ef1c1afa756aba2c1a8238e3ffc136ccabe94687f5884`.
+- Signer certificate SHA-256: `9a88e343b1d9da935f05ac8dc54317609eeced5de7307086048aa4e6ef9fd2ff`. This matches the 2.5.7 upgrade certificate, so the APK can overwrite the original installation.
 
 Runtime preparation reused the verified 2.5.7 Codex core and cached 33.95 MB Termux bootstrap archive because this build host no longer has the global Codex package directory.
 

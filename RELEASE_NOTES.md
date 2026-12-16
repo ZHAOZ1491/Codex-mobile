@@ -5,7 +5,7 @@
 - 修复切换跨工作目录的会话时，旧会话实时事件干扰历史回放并报 `Cannot set properties of null (setting 'textContent')` 的问题。
 - 压缩内置运行时：相同 Git 可执行文件按内容去重，移除 npm 文档/手册页与 Python pydoc 数据，运行时归档使用最高压缩级别。
 - 内置 Codex、Termux 软件包和 Python/Node 运行环境重新打包；APK 由 221.4 MB 降至 218.6 MB。README 改为更简洁的安装与构建说明。
-- versionCode 26。本次构建使用 `build/debug.keystore`；若与设备上旧版签名不同，请备份数据后卸载旧版再安装。
+- versionCode 26，签名沿用原升级证书，可覆盖安装 2.5.7。
 - 回归检查：`npm run check` 通过；`npm test` 为 120 项、114 通过、0 失败、6 跳过；运行时检查与 APK v2/v3 签名验证通过。
 
 ---

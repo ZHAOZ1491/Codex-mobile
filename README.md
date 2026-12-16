@@ -77,7 +77,7 @@ bash build.sh
 CODEX_REFRESH_BOOTSTRAP=1 node tools/runtime/prepare.cjs
 ```
 
-本地构建默认使用 `build/debug.keystore`。不同证书签名的 APK 不能覆盖安装；升级前请备份数据，必要时卸载旧版后再安装。
+正式版使用原升级证书签名，可覆盖安装 2.5.7。自行构建时默认使用 `build/debug.keystore`，也可通过 `CODEX_KEYSTORE`、`CODEX_KEYSTORE_ALIAS`、`CODEX_KEYSTORE_PASS`、`CODEX_KEY_PASS` 指定签名密钥；使用不同证书将无法覆盖安装。
 
 ## 安全与限制
 
