@@ -1,3 +1,19 @@
+# Validation — Codex-mobile 2.5.8
+
+Date: 2026-12-16
+
+- `npm run check` passes for the WebView application, bridge, runtime packaging and repository modules.
+- `npm test` reports **120 tests, 114 passed, 0 failed, 6 skipped**. The session-switch regression test covers a cross-workspace resume while a target-thread event arrives before history is ready.
+- `npm run runtime:check` passes Node.js, Bash, Git, ripgrep, Python, Codex, shebang relocation, Git worktree and native dependency-closure checks, followed by the full 120-test suite.
+- `bash build.sh` produces `build/Codex-mobile-2.5.8.apk` with package `app.codex.termux`, versionCode 26 and versionName 2.5.8. APK ZIP integrity and Signature Scheme v2/v3 verification pass.
+- The APK is **218,625,031 bytes**, down from 221,412,796 bytes in 2.5.7. Duplicate Git binaries are content-deduplicated, and an estimated 4 MB of npm/Python documentation and Python self-test modules are removed before compression.
+- APK SHA-256: `b7520f94f99b091fec4a6d209a24ab7e5d5b3b1f49e6925210a2bb118a85aa92`.
+- Signer certificate SHA-256: `b2bd12cf1256644a1bb5982c2c321ee16c361121e9c78b0947b33255b6e5dec4`. This build uses the local debug key and cannot overwrite an installation signed by a different certificate.
+
+Runtime preparation reused the verified 2.5.7 Codex core and cached 33.95 MB Termux bootstrap archive because this build host no longer has the global Codex package directory.
+
+---
+
 # Validation — Codex-mobile 2.4.2
 
 Date: 2026-12-08

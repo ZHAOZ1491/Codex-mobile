@@ -294,6 +294,39 @@ test('history resumes persisted content and model selection updates preferences'
   assert.ok(requests.some(r => r.body.method === 'thread/resume'));
 });
 
+test('switching sessions across workspaces ignores target events until history is ready', async t => {
+  let emitted = false;
+  const threads = {
+    'thread-a': { id: 'thread-a', cwd: '/home/test/project', turns: [
+      { id: 'turn-a', status: 'completed', items: [{ id: 'a-answer', type: 'agentMessage', phase: 'final_answer', text: 'A 会话内容' }] }
+    ] },
+    'thread-b': { id: 'thread-b', cwd: '/home/test/other', turns: [
+      { id: 'turn-b', status: 'completed', items: [{ id: 'shared-item', type: 'commandExecution', command: 'B 命令', aggregatedOutput: 'B 会话内容', status: 'completed' }] }
+    ] }
+  };
+  const { w, click } = await app(t, (route, body) => {
+    if (route === '/rpc' && body.method === 'thread/list') {
+      return { data: [
+        { id: 'thread-a', preview: '会话 A', cwd: '/home/test/project' },
+        { id: 'thread-b', preview: '会话 B', cwd: '/home/test/other' }
+      ], nextCursor: null };
+    }
+    if (route === '/rpc' && body.method === 'thread/resume') return { thread: threads[body.params.threadId] };
+    if (route === '/workspace' && !emitted) {
+      emitted = true;
+      w.__testHandleEvent({ method: 'item/agentMessage/delta', params: { threadId: 'thread-b', turnId: 'turn-b',
+        itemId: 'shared-item', delta: 'late answer' } });
+    }
+    return undefined;
+  });
+  await click('history-button');
+  w.document.querySelectorAll('.history-item > button:not(.history-menu)')[0].click(); await wait(20);
+  await click('history-button');
+  w.document.querySelectorAll('.history-item > button:not(.history-menu)')[1].click(); await wait(30);
+  assert.doesNotMatch(w.document.getElementById('toast').textContent, /Cannot set properties of null/);
+  assert.match(w.document.getElementById('messages').textContent, /B 会话内容/);
+});
+
 test('internal read-only directory instructions stay hidden from resumed chat and exported records', async t => {
   const internal = '本次任务可使用以下用户添加的本地目录。读取其中的文件需要使用文件工具。\n{"path":"/storage/emulated/0/Download","access":"read-only"}';
   const transcript = { id: 'thread-1', cwd: '/home/test/project', turns: [{ id: 'turn-1', status: 'completed', items: [

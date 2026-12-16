@@ -662,12 +662,16 @@ async function openThread(id) {
   const result = await rpc('thread/resume', { threadId: id });
   if (revision !== state.viewRevision) return;
   const thread = result.thread;
+  if (!thread?.id) throw new Error('会话数据不完整，无法打开');
+  if (thread.cwd && state.status?.workspace !== thread.cwd) {
+    await api('/workspace', { path: thread.cwd });
+    if (revision !== state.viewRevision) return;
+    await updateStatus();
+    if (revision !== state.viewRevision) return;
+  }
   state.thread = thread; state.threadId = thread.id; store('activeThread', thread.id);
   syncHeaderLabels();
   clearMessages();
-  if (thread.cwd && state.status?.workspace !== thread.cwd) {
-    await api('/workspace', { path: thread.cwd }); await updateStatus();
-  }
   for (const turn of thread.turns || []) {
     renderTurnId = turn.id;
     const view = turnView(turn.id); view.phase = turn.status || 'completed';

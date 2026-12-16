@@ -14,6 +14,7 @@ const NATIVE = path.join(OUT, 'lib/arm64-v8a');
 const DATA = path.join(OUT, 'runtime-data');
 const INDEX = PREFIX + '/var/lib/apt/lists/mirrors.cernet.edu.cn_termux_apt_termux-main_dists_stable_main_binary-aarch64_Packages';
 const packagePrefix = PACKAGES + '/root' + PREFIX;
+const nativeByContent = new Map();
 const executableMap = {}, libraryMap = {}, licenses = [], versions = {};
 const system = new Set(['libc.so', 'libm.so', 'libdl.so', 'liblog.so', 'libandroid.so', 'libz.so']);
 const mirrors = ['https://mirrors.tuna.tsinghua.edu.cn/termux/apt/termux-main/', 'https://mirrors.cernet.edu.cn/termux/apt/termux-main/', 'https://packages.termux.dev/apt/termux-main/'];
@@ -58,11 +59,17 @@ function relocateElf(data) {
   return data;
 }
 async function native(source, packaged) {
+  const dependencies = inspect(source);
+  const data = relocateElf(await fsp.readFile(source));
+  const digest = crypto.createHash('sha256').update(data).digest('hex');
+  const existing = nativeByContent.get(digest);
+  if (existing) return { packaged: existing, dependencies };
   const destination = path.join(NATIVE, packaged);
   const temporary = destination + '.tmp-' + process.pid;
-  await fsp.writeFile(temporary, relocateElf(await fsp.readFile(source)), { mode: 0o700 });
+  await fsp.writeFile(temporary, data, { mode: 0o700 });
   await fsp.rename(temporary, destination);
-  return inspect(source);
+  nativeByContent.set(digest, packaged);
+  return { packaged, dependencies };
 }
 async function library(name) {
   if (system.has(name) || libraryMap[name]) return;
@@ -70,12 +77,14 @@ async function library(name) {
   const filename = candidates.find(file => fs.existsSync(file));
   if (!filename) throw new Error('Missing Android dependency: ' + name);
   const packaged = 'libdep_' + name.replace(/[^a-zA-Z0-9_]/g, '_') + '.so'; libraryMap[name] = packaged;
-  for (const dep of await native(filename, packaged)) await library(dep);
+  const result = await native(filename, packaged); libraryMap[name] = result.packaged;
+  for (const dep of result.dependencies) await library(dep);
 }
 async function executable(name, source) {
   const packaged = 'libexec_' + name.replace(/[^a-zA-Z0-9_]/g, '_') + '.so';
   executableMap[name] = packaged;
-  for (const dep of await native(source, packaged)) await library(dep);
+  const result = await native(source, packaged); executableMap[name] = result.packaged;
+  for (const dep of result.dependencies) await library(dep);
 }
 async function packageDownload(name, metadata) {
   if (!metadata) throw new Error('No repository metadata for ' + name);
@@ -94,6 +103,8 @@ async function packageDownload(name, metadata) {
 }
 async function copyData(source, target) { if (fs.existsSync(source)) await fsp.cp(source, path.join(DATA, target), { recursive: true, dereference: true }); }
 async function main() {
+  await fsp.rm(NATIVE, { recursive: true, force: true });
+  await fsp.rm(DATA, { recursive: true, force: true });
   await fsp.mkdir(NATIVE, { recursive: true }); await fsp.mkdir(DATA, { recursive: true }); await fsp.mkdir(PACKAGES, { recursive: true });
   const index = new Map();
   for (const block of (await repositoryIndex()).split('\n\n')) {
@@ -105,8 +116,8 @@ async function main() {
   const compat = path.join(NATIVE, 'libcodex_compat.so');
   await fsp.writeFile(compat, relocateElf(await fsp.readFile(compat)));
   const bin = name => path.join(PREFIX, 'bin', name), external = name => path.join(packagePrefix, 'bin', name);
-  const core = PREFIX + '/lib/node_modules/@sgwany/codex-cli-termux-zh';
-  await executable('codex', core + '/bin/codex.bin'); versions.codex = '0.144.4-zh.1';
+  const core = process.env.CODEX_CORE_DIR || PREFIX + '/lib/node_modules/@sgwany/codex-cli-termux-zh';
+  await executable('codex', process.env.CODEX_CORE_BIN || core + '/bin/codex.bin'); versions.codex = '0.144.4-zh.1';
   for (const name of ['node', 'bash', 'script', 'coreutils', 'grep', 'sed', 'gawk', 'tar', 'unzip', 'curl', 'find', 'xargs', 'gzip', 'bzip2', 'xz', 'patch']) await executable(name, bin(name));
   for (const name of ['git', 'rg', 'python3.14']) await executable(name, external(name));
   await executable('proot',external('proot'));
@@ -159,11 +170,30 @@ async function main() {
   await copyData(core + '/LICENSE', 'licenses/Codex-LICENSE'); await copyData(core + '/NOTICE', 'licenses/Codex-NOTICE');
   await copyData(PREFIX + '/share/LICENSES', 'licenses/common');
   const archive = path.join(OUT, 'runtime-data.zip');
+  for (const dir of [
+    path.join(DATA, 'lib/node_modules/npm/docs'),
+    path.join(DATA, 'lib/node_modules/npm/man'),
+    path.join(DATA, 'lib/python3.14/pydoc_data')
+  ]) await fsp.rm(dir, { recursive: true, force: true });
+  const pythonExtensionsToPrune = path.join(DATA, 'lib/python3.14/lib-dynload');
+  for (const name of await fsp.readdir(pythonExtensionsToPrune)) {
+    if (/^(?:_test|_ctypes_test|_xxtestfuzz).*\.so$/.test(name)) await fsp.rm(path.join(pythonExtensionsToPrune, name), { force: true });
+  }
+  async function pruneNpmExtras(directory) {
+    for (const entry of await fsp.readdir(directory, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const target = path.join(directory, entry.name);
+      if (/^(?:docs?|man|tests?|examples?)$/.test(entry.name)) await fsp.rm(target, { recursive: true, force: true });
+      else await pruneNpmExtras(target);
+    }
+  }
+  await pruneNpmExtras(path.join(DATA, 'lib/node_modules/npm'));
   const manifest = { version: require(path.join(ROOT,'package.json')).version, abi: 'arm64-v8a', nodeVersion: process.version, coreVersion: versions.codex,
     executables: executableMap, libraries: libraryMap, packages: versions, licenses: [...new Set(licenses)], bootstrap,
     coreutils: ['ls','cat','cp','mv','rm','mkdir','rmdir','touch','stat','chmod','ln','pwd','env','stty','tty','timeout','sleep','date','head','tail','wc','sort','uniq','cut','tr','tee','base64','sha256sum','realpath','readlink','basename','dirname','du','df','echo','printf','yes','true','false','id','whoami','mktemp','install','split','paste','od','seq','test','nproc','sync'] };
   manifest.bootstrap=await require('./update-bootstrap.cjs').prepareUpdatedBootstrap({manifest,data:DATA,nativeDir:NATIVE,build:path.join(ROOT,'build')});
-  execFileSync(PREFIX + '/bin/jar', ['--create', '--file', archive, '--no-manifest', '-C', DATA, '.']);
+  await fsp.rm(archive, { force: true });
+  execFileSync(PREFIX + '/bin/zip', ['-9', '-q', '-r', archive, '.'], { cwd: DATA });
   manifest.dataSha256=crypto.createHash('sha256').update(await fsp.readFile(archive)).digest('hex');
   await fsp.writeFile(path.join(OUT, 'runtime-manifest.json'), JSON.stringify(manifest, null, 2));
   console.log('Embedded runtime prepared:', Object.keys(executableMap).length, 'executables,', Object.keys(libraryMap).length, 'shared libraries');
